@@ -25,6 +25,7 @@ import 'package:mirushin/features/source_titles/season_selector.dart';
 import 'package:mirushin/features/source_titles/series_seasons.dart';
 import 'package:mirushin/features/source_titles/source_title.dart';
 import 'package:mirushin/features/source_titles/source_title_providers.dart';
+import 'package:mirushin/features/source_titles/stream_language.dart';
 import 'package:mirushin/features/tracking/domain/anilist_connections.dart';
 import 'package:mirushin/features/watch/presentation/watch_page.dart';
 import 'package:mirushin/shared/models/library_item.dart';
@@ -172,6 +173,8 @@ class _Addons extends LegacyJsAddonsController {
   Future<void> ensureLoaded() async {}
 }
 
+List<String> _streams = const ['VF'];
+
 class _Runtime extends LegacyJsRuntime {
   _Runtime(this.answers) : super(store: LegacyJsAddonStore());
 
@@ -200,10 +203,13 @@ class _Runtime extends LegacyJsRuntime {
     addonId: addon.id,
     episode: episode,
     candidates: [
-      LegacyJsStreamCandidate(
-        title: 'VF',
-        url: 'https://cdn.example/${episode.title}.mp4',
-      ),
+      for (final title in _streams)
+        LegacyJsStreamCandidate(
+          title: title,
+          url:
+              'https://cdn.example/${Uri.encodeComponent(title)}/'
+              '${Uri.encodeComponent(episode.title)}.mp4',
+        ),
     ],
     raw: null,
   );
@@ -353,7 +359,11 @@ void main() {
       'legacyAddons.acknowledgedIds.v1': <String>['vf'],
     });
   });
-  tearDown(() => PersoBuild.debugOverride = null);
+  tearDown(() {
+    PersoBuild.debugOverride = null;
+    _streams = const ['VF'];
+    StreamChoice.exact = false;
+  });
 
   test('one row per work: seasons together, Kai and films apart', () {
     final works = groupSeries([
@@ -576,6 +586,72 @@ void main() {
     expect(find.text('Saison 2'), findsOneWidget);
     expect((await LastSeason.of('anilist:1'))?.id, 'anilist:3');
     expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets('an episode asks VF or VOSTFR, then keeps the language', (
+    tester,
+  ) async {
+    _streams = const [
+      '[VF • AS] Ansembed',
+      '[VF • AS] VOE',
+      '[VOSTFR • AS] Ansembed',
+      '[VOSTFR • AS] VOE',
+    ];
+    final s1 = _entry(1, 'Jujutsu Kaisen');
+    final (_, host, _) = await _open(
+      tester,
+      s1,
+      [s1],
+      {'Jujutsu Kaisen': _jjk},
+    );
+    String server(int i) => host.opened[i].bundle.selectedServer.title;
+    host.results.add(const PlayerNextEpisodeResult());
+    await tester.ensureVisible(find.textContaining('Partie 1-1').first);
+    await tester.tap(find.textContaining('Partie 1-1').first);
+    await _settle(tester);
+    expect(host.opened, isEmpty);
+    expect(find.text('Dans quelle langue ?'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('language-VOSTFR')));
+    await _settle(tester);
+    // The best one of the language, and the next episode does not ask again.
+    expect(host.opened, hasLength(2));
+    expect(server(0), '[VOSTFR • AS] Ansembed');
+    expect(server(1), '[VOSTFR • AS] Ansembed');
+
+    // The full list stays one tap away.
+    await tester.ensureVisible(find.textContaining('Partie 1-3').first);
+    await tester.tap(find.textContaining('Partie 1-3').first);
+    await _settle(tester);
+    await tester.tap(find.byKey(const ValueKey('language-exact')));
+    await _settle(tester);
+    expect(find.text('Dans quelle langue ?'), findsNothing);
+    expect(find.textContaining('VOE'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets('a language that is not out yet is said to be missing', (
+    tester,
+  ) async {
+    _streams = const ['[VOSTFR • AS] Ansembed', '[VOSTFR • AS] VOE'];
+    final s1 = _entry(1, 'Jujutsu Kaisen');
+    final (_, host, _) = await _open(
+      tester,
+      s1,
+      [s1],
+      {'Jujutsu Kaisen': _jjk},
+    );
+    await tester.ensureVisible(find.textContaining('Partie 1-1').first);
+    await tester.tap(find.textContaining('Partie 1-1').first);
+    await _settle(tester);
+    expect(find.text('VF · pas disponible'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('language-VF')));
+    await _settle(tester);
+    expect(host.opened, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('language-VOSTFR')));
+    await _settle(tester);
+    expect(host.opened, hasLength(1));
     await _close(tester);
   });
 

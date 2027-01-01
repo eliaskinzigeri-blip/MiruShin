@@ -341,7 +341,7 @@ class NativePlayerEngine extends PlayerEngine {
     _events = null;
     final int? id = _id;
     _id = null;
-    await events?.cancel();
+    if (events != null) unawaited(events.cancel());
     if (id != null) {
       try {
         await _platform.dispose(id);

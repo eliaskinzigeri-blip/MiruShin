@@ -74,6 +74,7 @@ import '../../source_titles/season_sheet.dart';
 import '../../source_titles/series_seasons.dart';
 import '../../source_titles/source_title.dart';
 import '../../source_titles/source_title_providers.dart';
+import '../../source_titles/stream_language.dart';
 import '../application/episode_resume.dart';
 import '../application/resume_choice.dart';
 import '../application/stream_selection_preferences.dart';
@@ -1264,7 +1265,14 @@ class _WatchPageState extends ConsumerState<WatchPage> {
         resolvedBundle.activeUrl.trim().isNotEmpty &&
         (isAutoNext ||
             !_bundleRequiresManualChoice(resolvedBundle) ||
-            (resumed != null && resumed.matches(resolvedBundle)));
+            (resumed != null &&
+                (resumed.matches(resolvedBundle) ||
+                    (PersoBuild.groupSeasons &&
+                        streamLanguage(resumed.stream).isNotEmpty &&
+                        streamLanguage(resumed.stream) ==
+                            streamLanguage(
+                              resolvedBundle.selectedServer.title,
+                            )))));
     if (isAutoNext && !canAutoPlay) {
       _failOnlineAdvance(
         claim.transitionId!,
@@ -1291,8 +1299,43 @@ class _WatchPageState extends ConsumerState<WatchPage> {
         transitionId: claim.transitionId,
       );
     } else {
-      _showStreamSheet(resolvedBundle);
+      final List<String> languages = PersoBuild.groupSeasons
+          ? streamLanguages(resolvedBundle)
+          : const <String>[];
+      if (languages.isEmpty) {
+        _showStreamSheet(resolvedBundle);
+      } else {
+        unawaited(_askLanguage(resolvedBundle, languages));
+      }
     }
+  }
+
+  /// VF or VOSTFR, then the best source for it. The full list is one tap away.
+  Future<void> _askLanguage(
+    NormalizedStreamBundle bundle,
+    List<String> languages,
+  ) async {
+    final LegacyJsEpisode? episode = _session?.episode;
+    final LanguageChoice? choice = await showStreamLanguageSheet(
+      context,
+      available: languages,
+      last: streamLanguage(_preferredServerTitle ?? ''),
+    );
+    if (choice == null ||
+        !mounted ||
+        _session?.episode?.href != episode?.href) {
+      return;
+    }
+    StreamChoice.exact = choice.exact;
+    if (choice.exact) {
+      _showStreamSheet(bundle);
+      return;
+    }
+    final NormalizedStreamBundle? best = bestInLanguage(
+      bundle,
+      choice.language!,
+    );
+    if (best != null) _playResolvedBundle(best, rememberSelection: true);
   }
 
   void _onStreamError(String requestKey, Object error) {

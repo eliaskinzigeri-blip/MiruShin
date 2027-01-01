@@ -261,6 +261,13 @@ AppliedStreamSelection _preferStream(
   required String? voiceoverId,
   required String? voiceoverLabel,
 }) {
+  if (PersoBuild.groupSeasons && !StreamChoice.exact) {
+    final NormalizedStreamBundle? best = bestInLanguage(
+      bundle,
+      streamLanguage(preference.serverTitle),
+    );
+    if (best != null) return AppliedStreamSelection(bundle: best);
+  }
   final AppliedStreamSelection applied = applyStreamSelectionPreference(
     bundle,
     preference,

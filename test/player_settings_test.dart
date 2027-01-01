@@ -111,10 +111,26 @@ void main() {
       );
     });
 
+    test('only iOS offers AVPlayer', () {
+      for (final platform in TargetPlatform.values) {
+        expect(
+          availablePlayerBackends(
+            platform: platform,
+            isWeb: false,
+          ).contains(PlayerBackend.native),
+          platform == TargetPlatform.iOS,
+        );
+      }
+    });
+
     test('Windows keeps MPV available', () {
       expect(
         availablePlayerBackends(platform: TargetPlatform.windows),
-        PlayerBackend.values,
+        <PlayerBackend>[
+          PlayerBackend.auto,
+          PlayerBackend.mpv,
+          PlayerBackend.fvp,
+        ],
       );
     });
   });
