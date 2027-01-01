@@ -887,8 +887,10 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage> {
       if (found.isEmpty || !mounted || requestId != _requestSerial) return;
       setState(() {
         final List<MediaItem> merged = _dedupe(<MediaItem>[
+          // Next to the anime, before the films and specials.
+          ...found.where(isKaiTitle),
           ..._items,
-          ...found,
+          ...found.where((MediaItem item) => !isKaiTitle(item)),
         ]);
         _items
           ..clear()

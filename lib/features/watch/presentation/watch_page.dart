@@ -468,7 +468,10 @@ class _WatchPageState extends ConsumerState<WatchPage> {
   Future<void> _openAnime(MediaItem item, int revision, {int? season}) async {
     setState(() => _openingSource = true);
     try {
-      final SeriesResult? series = await findAnimeWork(_container, item);
+      final SeriesResult? series = (await findAnimeWork(
+        _container,
+        item,
+      ))?.work;
       if (!mounted ||
           _resumeRevision != revision ||
           _lastItem?.id != item.id ||

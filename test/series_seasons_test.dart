@@ -21,6 +21,7 @@ import 'package:mirushin/features/player/application/player_host.dart';
 import 'package:mirushin/features/player/domain/player_models.dart';
 import 'package:mirushin/features/source_titles/season_selector.dart';
 import 'package:mirushin/features/source_titles/series_seasons.dart';
+import 'package:mirushin/features/source_titles/source_title.dart';
 import 'package:mirushin/features/source_titles/source_title_providers.dart';
 import 'package:mirushin/features/watch/presentation/watch_page.dart';
 import 'package:mirushin/shared/models/library_item.dart';
@@ -125,6 +126,7 @@ final _jjk = [
   _season('JJK', 1, 'Saison 1', score: 1, aliases: ['Jujutsu Kaisen']),
   _season('JJK', 2, 'Saison 2', aliases: ['Jujutsu Kaisen 2nd Season']),
   _film('JJK', 'Jujutsu Kaisen 0'),
+  _season('JJK — Kai', 1, 'Kai', kind: 'extra', own: 'Kai', parent: 'JJK'),
 ];
 final _onePiece = [
   _season('One Piece', 10, 'Saga 10'),
@@ -608,6 +610,14 @@ void main() {
     expect(find.text('Saison 1'), findsOneWidget);
     expect(find.text('Saison 2'), findsOneWidget);
     expect(find.textContaining('Kaisen 0'), findsNothing);
+
+    // The Kai version is one tap away, on its own page.
+    await tester.tap(find.text('Kai'));
+    await _settle(tester);
+    expect(
+      router.routerDelegate.currentConfiguration.last.matchedLocation,
+      AppRoutes.mediaDetailsPath(sourceTitleId('JJK — Kai', reading: false)),
+    );
     await _close(tester);
   });
 

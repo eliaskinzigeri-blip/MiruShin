@@ -2,6 +2,10 @@ import '../../core/perso_build.dart';
 import '../../shared/models/media_item.dart';
 import 'series_seasons.dart';
 
+/// A recut version named by the addon, such as « One Piece — Kai ».
+bool isKaiTitle(MediaItem item) =>
+    RegExp(r' — .*\bkai\b', caseSensitive: false).hasMatch(item.title);
+
 bool _isSerial(MediaItem item) =>
     item.type == MediaType.anime &&
     !item.isReading &&

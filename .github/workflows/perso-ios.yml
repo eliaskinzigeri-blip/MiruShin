@@ -1,6 +1,6 @@
 # IPA du fork : compilée à chaque changement de version sur main, puis publiée
 # dans les Releases, où l'application cherche ses mises à jour.
-# Version : 3.3.4405+25305 = MiruShin 3.3.44+253, notre révision 05. Les deux
+# Version : 3.3.4406+25306 = MiruShin 3.3.44+253, notre révision 06. Les deux
 # nombres augmentent : SideStore ne compare que le premier.
 name: IPA perso
 
@@ -10,7 +10,7 @@ on:
       mac:
         description: Type de Mac, si GitHub n'en a pas de libre
         type: choice
-        default: macos-latest
+        default: macos-26-intel
         options: [macos-latest, macos-26-intel, macos-15, macos-15-intel]
   push:
     branches: [main]
@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: ${{ inputs.mac || 'macos-latest' }}
+    runs-on: ${{ inputs.mac || 'macos-26-intel' }}
     permissions:
       contents: write
     steps:

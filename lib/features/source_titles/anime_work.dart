@@ -47,8 +47,11 @@ Future<WatchOrder?> franchiseOf(
   }
 }
 
+/// An anime, and its other versions: Kai, OVA, without fillers.
+typedef AnimeWork = ({SeriesResult work, List<SeriesResult> versions});
+
 /// The work of the first addon that has this anime, or null.
-Future<SeriesResult?> findAnimeWork(
+Future<AnimeWork?> findAnimeWork(
   ProviderContainer container,
   MediaItem item,
 ) async {
@@ -79,12 +82,18 @@ Future<SeriesResult?> findAnimeWork(
             .read(provider.future)
             .timeout(const Duration(seconds: 20)),
       );
-      final SeriesResult? work = workFor(
-        item,
-        groupSeries(bundle.results),
-        await order,
-      );
-      if (work != null) return work;
+      final List<LegacyJsSearchResult> works = groupSeries(bundle.results);
+      final SeriesResult? work = workFor(item, works, await order);
+      if (work != null) {
+        return (
+          work: work,
+          versions: works
+              .whereType<SeriesResult>()
+              .where((other) => !other.isMain && !other.isFilm)
+              .where((other) => other.parent == work.parent)
+              .toList(growable: false),
+        );
+      }
     } on Object catch (error) {
       debugPrint('[Perso] ${addon.manifest.sourceName}: $error');
     }

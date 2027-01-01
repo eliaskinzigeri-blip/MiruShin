@@ -16,9 +16,9 @@ import 'source_title_providers.dart';
 /// The seasons as the addon lists them, for the page of an anime. The search
 /// is kept, so that the episodes open at once afterwards.
 final animeSeasonsProvider = FutureProvider.autoDispose
-    .family<SeriesResult?, AnimePage>((Ref ref, AnimePage page) async {
-      final SeriesResult? work = await findAnimeWork(ref.container, page.item);
-      return work != null && work.isMain ? work : null;
+    .family<AnimeWork?, AnimePage>((Ref ref, AnimePage page) async {
+      final AnimeWork? found = await findAnimeWork(ref.container, page.item);
+      return found != null && found.work.isMain ? found : null;
     });
 
 @immutable
@@ -79,11 +79,11 @@ class SeasonSelector extends ConsumerWidget {
       });
       return const SizedBox.shrink();
     }
-    final SeriesResult? work = ref
+    final AnimeWork? found = ref
         .watch(animeSeasonsProvider(AnimePage(item)))
         .value;
-    return _SeasonBar(<Widget>[
-      for (final season in work?.seasons ?? const [])
+    final Widget seasons = _SeasonBar(<Widget>[
+      for (final season in found?.work.seasons ?? const [])
         ActionChip(
           label: _label(seasonNameOf(season)),
           tooltip: seasonNameOf(season),
@@ -93,6 +93,31 @@ class SeasonSelector extends ConsumerWidget {
           },
         ),
     ]);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        seasons,
+        // Kai and other versions have their own page.
+        _SeasonBar(
+          <Widget>[
+            for (final SeriesResult version in found?.versions ?? const [])
+              ActionChip(
+                avatar: const Icon(Icons.video_library_outlined, size: 18),
+                label: _label(version.ownName),
+                tooltip: version.title,
+                onPressed: () => context.push(
+                  AppRoutes.mediaDetailsPath(
+                    sourceTitleId(version.title, reading: false),
+                  ),
+                ),
+              ),
+          ],
+          name: 'version-selector',
+          least: 1,
+        ),
+      ],
+    );
   }
 
   static Widget _label(String text) => ConstrainedBox(
@@ -102,19 +127,21 @@ class SeasonSelector extends ConsumerWidget {
 }
 
 class _SeasonBar extends StatelessWidget {
-  const _SeasonBar(this.chips);
+  const _SeasonBar(this.chips, {this.name = 'season-selector', this.least = 2});
 
   final List<Widget> chips;
+  final String name;
+  final int least;
 
   @override
   Widget build(BuildContext context) {
-    if (chips.length < 2) return const SizedBox.shrink();
+    if (chips.length < least) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: AppSpacing.lg),
       child: SizedBox(
         height: 44,
         child: ListView.separated(
-          key: const ValueKey<String>('season-selector'),
+          key: ValueKey<String>(name),
           scrollDirection: Axis.horizontal,
           itemCount: chips.length,
           separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
