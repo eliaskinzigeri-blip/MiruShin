@@ -175,6 +175,9 @@ class _Addons extends LegacyJsAddonsController {
 
 List<String> _streams = const ['VF'];
 
+/// Adds a special without video after the last episode of each season.
+bool _deadSpecial = false;
+
 class _Runtime extends LegacyJsRuntime {
   _Runtime(this.answers) : super(store: LegacyJsAddonStore());
 
@@ -203,7 +206,7 @@ class _Runtime extends LegacyJsRuntime {
     addonId: addon.id,
     episode: episode,
     candidates: [
-      for (final title in _streams)
+      for (final title in episode.title == 'SP' ? const <String>[] : _streams)
         LegacyJsStreamCandidate(
           title: title,
           url:
@@ -228,6 +231,15 @@ class _Runtime extends LegacyJsRuntime {
           number: n.toDouble(),
           href: '${result.href}/$n',
           title: 'Partie $season-$n',
+          image: '',
+          description: '',
+          duration: '',
+        ),
+      if (_deadSpecial)
+        LegacyJsEpisode(
+          number: first + 2.01,
+          href: '${result.href}/sp',
+          title: 'SP',
           image: '',
           description: '',
           duration: '',
@@ -362,6 +374,7 @@ void main() {
   tearDown(() {
     PersoBuild.debugOverride = null;
     _streams = const ['VF'];
+    _deadSpecial = false;
     StreamChoice.exact = false;
   });
 
@@ -652,6 +665,35 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('language-VOSTFR')));
     await _settle(tester);
     expect(host.opened, hasLength(1));
+    await _close(tester);
+  });
+
+  testWidgets('a special without video does not hide season 2', (tester) async {
+    _deadSpecial = true;
+    final s1 = _entry(1, 'Jujutsu Kaisen');
+    final s2 = _entry(3, 'Jujutsu Kaisen 2nd Season');
+    final (_, host, _) = await _open(
+      tester,
+      s1,
+      [s1, s2],
+      {'Jujutsu Kaisen': _jjk},
+    );
+    host.results.addAll([
+      for (var i = 0; i < 4; i++) const PlayerNextEpisodeResult(),
+    ]);
+    await tester.ensureVisible(find.textContaining('Partie 1-3').first);
+    await tester.tap(find.textContaining('Partie 1-3').first);
+    for (var i = 0; i < 4; i++) {
+      await _settle(tester);
+    }
+    expect(host.opened.map((a) => a.bundle.episode.title), [
+      'Partie 1-3',
+      'Partie 2-1',
+      'Partie 2-2',
+      'Partie 2-3',
+    ]);
+    // The last special is dead as well: the scans are offered all the same.
+    expect(find.text('Lire le chapitre 138'), findsOneWidget);
     await _close(tester);
   });
 

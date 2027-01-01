@@ -225,6 +225,36 @@ Future<_PreparedOnlineAdvance?> _prepareAdvance(
       }
     }
   }
+  // A special whose video is gone must not hide the next season. Only for an
+  // advance that is waited for: a preparation may have failed by chance.
+  final LegacyJsEpisode? dead = target;
+  if (PersoBuild.groupSeasons &&
+      current() &&
+      attempts > 1 &&
+      href == null &&
+      season == null &&
+      dead != null &&
+      dead.number != dead.number.truncateToDouble()) {
+    debugPrint('OnlineNext: special without video skipped');
+    return _prepareAdvance(
+      container,
+      _OnlineAdvanceSnapshot(
+        source: snapshot.source,
+        current: dead,
+        currentSeason: snapshot.currentSeason,
+        item: snapshot.item,
+        playbackGeneration: snapshot.playbackGeneration,
+        startPolicy: snapshot.startPolicy,
+        startInFullscreen: snapshot.startInFullscreen,
+        nextSeason: snapshot.nextSeason,
+      ),
+      knownEpisodes: episodes,
+      prefer: prefer,
+      current: current,
+      onLast: onLast,
+      onTarget: onTarget,
+    );
+  }
   return null;
 }
 

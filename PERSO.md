@@ -1,6 +1,7 @@
 Version personnelle de [MiruShin](https://github.com/emp0ry/MiruShin) (GPLv3), non officielle.
 
 - Une affiche et une page par anime, avec ses saisons. L'épisode s'ouvre sans passer par l'écran de recherche.
+- Un épisode spécial dont la vidéo n'existe plus ne bloque plus la saison suivante.
 - La lecture enchaîne d'une saison à l'autre, et chaque saison garde son suivi AniList.
 - Les Kai et chaque film ont leur propre fiche. Les Kai s'ouvrent aussi depuis la page de l'anime.
 - Après la dernière saison sortie, l'app propose la suite en scan, au bon chapitre. Le chapitre suit chaque nouvelle saison (données de MangaUpdates).
