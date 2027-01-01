@@ -1,6 +1,6 @@
 # IPA du fork : compilée à chaque changement de version sur main, puis publiée
 # dans les Releases, où l'application cherche ses mises à jour.
-# Version : 3.3.4404+25304 = MiruShin 3.3.44+253, notre révision 04. Les deux
+# Version : 3.3.4405+25305 = MiruShin 3.3.44+253, notre révision 05. Les deux
 # nombres augmentent : SideStore ne compare que le premier.
 name: IPA perso
 

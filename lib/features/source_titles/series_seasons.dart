@@ -156,6 +156,36 @@ List<MediaItem> animeEntries(MediaItem item, WatchOrder? order) {
       .toList(growable: false);
 }
 
+/// The same key for every season of an anime, from the names alone.
+/// [roots] are the first seasons at hand.
+String animeKey(MediaItem item, Iterable<MediaItem> roots) {
+  if (!isLaterSeason(item)) return item.id;
+  final List<String> names = <String>[
+    item.title,
+    item.originalTitle,
+  ].where((name) => name.trim().isNotEmpty).toList();
+  String? found;
+  int longest = 0;
+  for (final MediaItem root in roots) {
+    for (final String base in <String>[
+      root.title,
+      root.originalTitle,
+    ].map(_plain)) {
+      if (base.length > longest &&
+          names.any((name) => '${_plain(name)} '.startsWith('$base '))) {
+        found = root.id;
+        longest = base.length;
+      }
+    }
+  }
+  if (found != null) return found;
+  // Two later seasons without the first one: compare what comes before.
+  final String name = names.first;
+  final int colon = name.indexOf(': ');
+  final int marker = _sequelMarker.firstMatch(name)?.start ?? name.length;
+  return 'name:${_plain(name.substring(0, colon > 0 && colon < marker ? colon : marker))}';
+}
+
 bool isExtraEntry(MediaItem item) =>
     item.type == MediaType.movie ||
     const <String>{

@@ -43,6 +43,7 @@ import '../../metadata/application/metadata_content_policy.dart';
 import '../../metadata/application/metadata_providers.dart';
 import '../../profile/application/anilist_user_settings_provider.dart';
 import '../../settings/application/settings_state.dart';
+import '../../source_titles/anime_posters.dart';
 import '../../tracking/presentation/anilist_entry_editor.dart';
 import '../../watch/application/episode_resume.dart';
 import '../../watch/application/resume_choice.dart';
@@ -991,10 +992,15 @@ class _MediaSectionState extends ConsumerState<_MediaSection> {
         !compact && widget.loadMoreQuery != null
         ? widget.items.take(pageSize)
         : widget.items;
-    return <MediaItem>[
-      ...initialItems,
-      ..._additionalItems,
-    ].where((MediaItem item) => seen.add(item.id)).toList(growable: false);
+    return onePerAnime(
+      <MediaItem>[
+        ...initialItems,
+        ..._additionalItems,
+      ].where((MediaItem item) => seen.add(item.id)).toList(growable: false),
+      (MediaItem item) => item,
+      // The season watched last goes on, not the first one.
+      keepFirst: widget.continueFrom.isNotEmpty,
+    );
   }
 
   Future<void> _loadMore({required int pageSize, required bool compact}) async {

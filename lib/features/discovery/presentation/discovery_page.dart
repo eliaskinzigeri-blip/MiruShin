@@ -41,6 +41,7 @@ import '../../metadata/data/tmdb_metadata_provider.dart';
 import '../../profile/application/anilist_profile_provider.dart';
 import '../../profile/application/anilist_user_settings_provider.dart';
 import '../../settings/application/settings_state.dart';
+import '../../source_titles/anime_posters.dart';
 import '../../source_titles/source_title_providers.dart';
 import '../../tracking/data/anilist_api_client.dart';
 import '../../tracking/domain/anilist_connections.dart';
@@ -1117,13 +1118,11 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage> {
     final visible = directory == null
         ? _items.where(policy.allowsMedia).toList()
         : const <MediaItem>[];
-    final items =
-        titleSearch?.ranked(
+    final items = onePerAnime(
+      titleSearch?.ranked(visible, titles: searchTitles, keepUnmatched: true) ??
           visible,
-          titles: searchTitles,
-          keepUnmatched: true,
-        ) ??
-        visible;
+      (MediaItem item) => item,
+    );
     final entities = directory == null
         ? const <CatalogEntity>[]
         : _items

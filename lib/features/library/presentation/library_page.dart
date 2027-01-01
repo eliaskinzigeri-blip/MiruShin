@@ -46,6 +46,7 @@ import '../../metadata/application/metadata_providers.dart'
 import '../../profile/application/anilist_user_settings_provider.dart';
 import '../../settings/application/settings_state.dart';
 import '../../settings/data/workspace_preferences_store.dart';
+import '../../source_titles/anime_posters.dart';
 import '../../source_titles/source_title.dart';
 import '../../tracking/application/anilist_favorite_provider.dart';
 import '../../tracking/application/anilist_library_provider.dart';
@@ -109,6 +110,23 @@ bool _isRenderableLibraryEntry(AniListAnimeListEntry entry) {
     caseSensitive: false,
   ).hasMatch(title);
 }
+
+List<AniListAnimeListEntry> _libraryPosters(
+  List<AniListAnimeListEntry> entries,
+) => onePerAnime(
+  entries,
+  (AniListAnimeListEntry entry) =>
+      entry.mediaItem.externalIds['anilist_format'] != null
+      ? entry.mediaItem
+      : entry.mediaItem.copyWith(
+          externalIds: <String, String>{
+            ...entry.mediaItem.externalIds,
+            'anilist_format': entry.format ?? '',
+          },
+        ),
+  prefer: (AniListAnimeListEntry entry) =>
+      entry.status == AniListListStatus.current,
+);
 
 ({
   List<AniListAnimeListFolder> folders,
@@ -1624,7 +1642,7 @@ class _AniListViewState extends ConsumerState<_AniListView>
     final List<Widget> tabs = <Widget>[
       ...folders.map((f) {
         final String name = context.t(_folderLabel(f));
-        return Tab(text: '$name  ${f.entries.length}');
+        return Tab(text: '$name  ${_libraryPosters(f.entries).length}');
       }),
       if (offlineDownloadsAvailable)
         Tab(text: '${context.t('Downloaded')}  $downloadCount'),
@@ -1987,6 +2005,17 @@ class _FolderViewState extends ConsumerState<_FolderView>
     return _cachedFiltered = list;
   }
 
+  /// One poster per anime. Nothing changes in the lists of the trackers.
+  List<AniListAnimeListEntry>? _groupedFrom;
+  List<AniListAnimeListEntry> _grouped = const <AniListAnimeListEntry>[];
+  List<AniListAnimeListEntry> _onePoster(List<AniListAnimeListEntry> entries) {
+    if (!identical(_groupedFrom, entries)) {
+      _groupedFrom = entries;
+      _grouped = _libraryPosters(entries);
+    }
+    return _grouped;
+  }
+
   Map<int, String> get _russianAliasesByMalId {
     if (widget.mediaType != 'ANIME' || !widget.enableRussianAliasLoad) {
       return const <int, String>{};
@@ -2053,9 +2082,9 @@ class _FolderViewState extends ConsumerState<_FolderView>
       unawaited(_loadSavedPreferences());
     });
     final AppThemeExtension palette = AppThemeExtension.of(context);
-    final List<AniListAnimeListEntry> entries = _filtered;
+    final List<AniListAnimeListEntry> entries = _onePoster(_filtered);
     final bool filterActive = _filters.count > 0;
-    final List<AniListAnimeListEntry> upcoming = _upcomingEntries(entries);
+    final List<AniListAnimeListEntry> upcoming = _upcomingEntries(_filtered);
 
     return _LibraryRefreshScope.wrap(
       context,
