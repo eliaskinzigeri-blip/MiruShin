@@ -73,7 +73,10 @@ bool mediaIdBelongsToMode(String id, CatalogMode mode) {
 
 CatalogMode? catalogModeForMediaId(String id) {
   final String normalized = id.trim().toLowerCase();
-  if (normalized.startsWith('tmdb:')) return CatalogMode.tmdb;
+  // Titles known only to an addon use the same local library as TMDB.
+  if (normalized.startsWith('tmdb:') || normalized.startsWith('source:')) {
+    return CatalogMode.tmdb;
+  }
   if (normalized.startsWith('anilist:') ||
       normalized.startsWith('mal:') ||
       normalized.startsWith('shikimori:')) {

@@ -211,6 +211,17 @@ class ContentSafetyPolicy {
   // Legacy records without an exact owner must respect every supplied veto.
   static ({String? provider, ContentRating rating}) classify(MediaItem media) {
     final ids = media.externalIds;
+    // A title known only to an addon: trust the rating that addon declares.
+    // Without one it stays unclassified, hence hidden.
+    if (media.id.startsWith('source:')) {
+      return (
+        provider: 'source',
+        rating: ContentRating.values.firstWhere(
+          (rating) => rating.name == ids['source_rating'],
+          orElse: () => ContentRating.unknown,
+        ),
+      );
+    }
     final primary = _catalogSource(media);
     if (primary != null) {
       final rating = _providerRating(ids, primary);

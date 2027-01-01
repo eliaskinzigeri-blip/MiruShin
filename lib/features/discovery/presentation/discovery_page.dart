@@ -41,6 +41,7 @@ import '../../metadata/data/tmdb_metadata_provider.dart';
 import '../../profile/application/anilist_profile_provider.dart';
 import '../../profile/application/anilist_user_settings_provider.dart';
 import '../../settings/application/settings_state.dart';
+import '../../source_titles/source_title_providers.dart';
 import '../../tracking/data/anilist_api_client.dart';
 import '../../tracking/domain/anilist_connections.dart';
 import '../../tracking/presentation/anilist_entry_editor.dart';
@@ -860,6 +861,41 @@ class _DiscoveryPageState extends ConsumerState<DiscoveryPage> {
       _hasMore = _directoryMore ?? firstPage.isNotEmpty;
       _loadingInitial = false;
     });
+    unawaited(_addSourceTitles(requestId));
+  }
+
+  /// Titles the catalog lacks, from the installed addons. They arrive after
+  /// the catalog results and never delay or replace them.
+  Future<void> _addSourceTitles(int requestId) async {
+    final String query = _query.trim();
+    if (query.length < 2) return;
+    final bool anilist = ref.read(catalogModeProvider) == CatalogMode.anilist;
+    if (anilist && _selectedAniListKind.entity != null) return;
+    final bool reading =
+        anilist && _selectedAniListKind == _AniListDiscoveryKind.manga;
+    if (!anilist && _selectedType != null && _selectedType != MediaType.anime) {
+      return;
+    }
+    try {
+      final List<MediaItem> found = await findSourceTitles(
+        ref,
+        query: query,
+        reading: reading,
+        catalog: List<MediaItem>.of(_items),
+      );
+      if (found.isEmpty || !mounted || requestId != _requestSerial) return;
+      setState(() {
+        final List<MediaItem> merged = _dedupe(<MediaItem>[
+          ..._items,
+          ...found,
+        ]);
+        _items
+          ..clear()
+          ..addAll(merged);
+      });
+    } on Object catch (error) {
+      debugPrint('[SourceTitles] search: $error');
+    }
   }
 
   Future<void> _loadMore() async {

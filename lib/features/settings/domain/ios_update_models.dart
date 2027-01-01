@@ -1,8 +1,10 @@
+import '../../../core/constants/app_constants.dart';
 import 'update_models.dart';
 
-const iosSourceUrl = 'https://mirushin.emp0ry.com/source.json';
+const iosSourceUrl =
+    'https://github.com/${AppConstants.releaseRepository}/releases/latest/download/source.json';
 const iosBundleId = 'com.emp0ry.mirushin';
-const _github = 'https://github.com/emp0ry/MiruShin/releases';
+const _github = 'https://github.com/${AppConstants.releaseRepository}/releases';
 final _minimum = RegExp(r'^\d+\.\d+(?:\.\d+)?$');
 final _label = RegExp(
   r'^MiruShin (\d+\.\d+\.\d+)\+([1-9]\d*) \(iOS (\d+\.\d+(?:\.\d+)?)\)$',

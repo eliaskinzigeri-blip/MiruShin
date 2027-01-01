@@ -3,8 +3,10 @@ import 'package:package_info_plus/package_info_plus.dart';
 abstract final class AppConstants {
   static const String appName = 'MiruShin';
   static String appVersion = '';
+  // This build updates from its own fork, never from the original releases.
+  static const String releaseRepository = 'eliaskinzigeri-blip/MiruShin';
   static const String githubLatestReleaseUrl =
-      'https://github.com/emp0ry/MiruShin/releases/latest';
+      'https://github.com/$releaseRepository/releases/latest';
   static const String appWebsiteUrl = 'https://mirushin.emp0ry.com/';
   static const String appDownloadsUrl = '$appWebsiteUrl#downloads';
   static const String supportUrl = 'https://buymeacoffee.com/emp0ry';

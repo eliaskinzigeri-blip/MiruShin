@@ -1,0 +1,123 @@
+# IPA du fork : compilée à chaque changement de version sur main, puis publiée
+# dans les Releases, où l'application cherche ses mises à jour.
+# Version : 3.3.44+25301 = MiruShin 3.3.44+253, notre révision 01.
+name: IPA perso
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [pubspec.yaml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perso-ios
+  cancel-in-progress: false
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Lire la version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          full=$(awk '/^version:/ {print $2}' pubspec.yaml)
+          [[ "$full" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[1-9][0-9]*$ ]]
+          if gh release view "v$full" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::La version v$full est déjà publiée : augmente le numéro dans pubspec.yaml."
+            exit 1
+          fi
+          { echo "full=$full"; echo "version=${full%%+*}"; echo "build=${full##*+}"; } >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/setup-flutter
+
+      - name: Generate public build configuration
+        uses: ./.github/actions/generate-env
+        with:
+          tmdb-public-read-access-token: ${{ secrets.TMDB_READ_ACCESS_TOKEN }}
+          module-library-url: https://raw.githubusercontent.com/eliaskinzigeri-blip/mirushin-vf/main/library.json
+
+      - name: Prepare iOS no-codesign config
+        run: |
+          {
+            echo ""
+            echo "CODE_SIGN_ENTITLEMENTS="
+            echo "DEVELOPMENT_TEAM="
+            echo "PROVISIONING_PROFILE_SPECIFIER="
+            echo "CODE_SIGN_STYLE=Manual"
+          } >> ios/Flutter/Release.xcconfig
+
+      - name: Build iOS (release, no codesign)
+        run: |
+          if [[ "$(xcodebuild -version | awk '/^Xcode / {print int($2)}')" -ge 27 ]]; then
+            export FLUTTER_XCODE_IPHONEOS_DEPLOYMENT_TARGET=15.1
+          fi
+          flutter build ios --release --dart-define-from-file=.dart_tool/mirushin-id-defines.json --dart-define=MIRUSHIN_DISTRIBUTION=ios-independent --no-codesign
+      - run: python3 tool/security/check_apple_preview_symbols.py build/ios/iphoneos/Runner.app/Runner
+
+      - name: Create IPA
+        id: ipa
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          BUILD: ${{ steps.ver.outputs.build }}
+        run: |
+          set -euo pipefail
+          rm -rf Payload && mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          bash ios/prepare-sideload.sh Payload/Runner.app
+          plist=Payload/Runner.app/Info.plist
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION"
+          test "$(plutil -extract CFBundleVersion raw "$plist")" = "$BUILD"
+          name="MiruShin-ios-v$VERSION.ipa"
+          zip -qry "$name" Payload
+          { echo "name=$name"; echo "min=$(plutil -extract MinimumOSVersion raw "$plist")"; } >> "$GITHUB_OUTPUT"
+
+      - name: Publier la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FULL: ${{ steps.ver.outputs.full }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          BUILD: ${{ steps.ver.outputs.build }}
+          IPA: ${{ steps.ipa.outputs.name }}
+          MIN: ${{ steps.ipa.outputs.min }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, datetime
+          e = os.environ
+          data = open(e['IPA'], 'rb').read()
+          url = f"https://github.com/{e['GITHUB_REPOSITORY']}/releases/download/v{e['FULL'].replace('+', '%2B')}/{e['IPA']}"
+          json.dump({
+              'name': 'MiruShin perso',
+              'identifier': 'com.eliaskinzigeri-blip.mirushin.source',
+              'apps': [{
+                  'name': 'MiruShin',
+                  'bundleIdentifier': 'com.emp0ry.mirushin',
+                  'developerName': 'emp0ry, version modifiée',
+                  'localizedDescription': 'Version personnelle de MiruShin (GPLv3).',
+                  'iconURL': 'https://raw.githubusercontent.com/emp0ry/MiruShin/main/assets/icons/logo.png',
+                  'versions': [{
+                      'version': e['VERSION'], 'buildVersion': e['BUILD'],
+                      'date': datetime.date.today().isoformat(),
+                      'downloadURL': url, 'size': len(data),
+                      'sha256': hashlib.sha256(data).hexdigest(),
+                      'minOSVersion': e['MIN'],
+                  }],
+              }],
+          }, open('source.json', 'w'), indent=2)
+          PY
+          gh release create "v$FULL" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "MiruShin v$FULL" --notes-file PERSO.md \
+            "$IPA#MiruShin $FULL (iOS $MIN)" source.json

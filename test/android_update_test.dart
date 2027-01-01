@@ -40,7 +40,7 @@ UpdateAsset _apk([String abi = _arm, String? url, String? digest]) {
     size: _bytes.length,
     downloadUrl:
         url ??
-        'https://github.com/emp0ry/MiruShin/releases/download/$_tag/$name',
+        'https://github.com/eliaskinzigeri-blip/MiruShin/releases/download/$_tag/$name',
     digest: digest ?? 'sha256:${sha256.convert(_bytes)}',
   );
 }
@@ -48,7 +48,7 @@ UpdateAsset _apk([String abi = _arm, String? url, String? digest]) {
 UpdateInfo _release(List<UpdateAsset> assets, {bool newer = true}) =>
     UpdateInfo(
       tagName: _tag,
-      releaseUrl: 'https://github.com/emp0ry/MiruShin/releases/latest',
+      releaseUrl: 'https://github.com/eliaskinzigeri-blip/MiruShin/releases/latest',
       hasUpdate: newer,
       assets: assets,
     );

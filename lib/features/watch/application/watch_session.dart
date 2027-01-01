@@ -1,5 +1,6 @@
 import '../../../shared/models/media_item.dart';
 import '../../addons/domain/legacy_js_models.dart';
+import '../../source_titles/source_title.dart';
 import 'resume_choice.dart';
 
 enum WatchStep {
@@ -574,7 +575,7 @@ bool _skipSeasonPicker(MediaItem item) {
 
 bool _usesTmdbSourceFirstFlow(MediaItem item) {
   if (item.type == MediaType.movie) return false;
-  if (item.id.startsWith('tmdb:')) return true;
+  if (item.id.startsWith('tmdb:') || isSourceTitleId(item.id)) return true;
   return item.sourceProvider.trim().toLowerCase() == 'tmdb';
 }
 

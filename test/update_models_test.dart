@@ -32,7 +32,7 @@ void main() {
           name: name,
           size: 100,
           downloadUrl:
-              'https://github.com/emp0ry/MiruShin/releases/download/$path/$name',
+              'https://github.com/eliaskinzigeri-blip/MiruShin/releases/download/$path/$name',
           digest: 'sha256:${"a" * 64}',
         );
         final update = UpdateInfo(

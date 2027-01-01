@@ -9,6 +9,7 @@ import '../../../shared/models/library_item.dart';
 import '../../../shared/models/media_item.dart';
 import '../../mirushin_id/application/mirushin_id_controller.dart';
 import '../../mirushin_id/application/portable_journal.dart';
+import '../../source_titles/source_title.dart';
 import '../../tracking/application/tracker_library_provider.dart';
 import '../../tracking/application/tracker_sync_coordinator.dart';
 import '../../watch/domain/normalized_models.dart';
@@ -118,7 +119,7 @@ class LocalLibraryController extends Notifier<List<LibraryItem>> {
     final MediaItem? canonicalMedia = mediaItem ?? find(mediaId)?.mediaItem;
     await _ensureEpisodeProgressLoaded();
     final bool canonical = canonicalMedia == null
-        ? !mediaId.startsWith('tmdb:')
+        ? !mediaId.startsWith('tmdb:') && !isSourceTitleId(mediaId)
         : _isCanonicalMedia(canonicalMedia);
     if (persistCanonical && canonical) {
       try {
@@ -445,6 +446,8 @@ class LocalLibraryController extends Notifier<List<LibraryItem>> {
   }
 
   bool _isCanonicalMedia(MediaItem media) {
+    // No tracker knows these titles: keep them in the local library.
+    if (isSourceTitleId(media.id)) return false;
     final bool hasTrackerIdentity =
         media.externalIds['anilist_type'] == 'MANGA' ||
         media.externalIds.containsKey('anilist') ||

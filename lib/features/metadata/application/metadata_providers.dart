@@ -14,6 +14,8 @@ import '../../library/application/canonical_library_repository.dart';
 import '../../library/application/local_library_provider.dart';
 import '../../profile/application/anilist_user_settings_provider.dart';
 import '../../settings/application/settings_state.dart';
+import '../../source_titles/source_title.dart';
+import '../../source_titles/source_title_providers.dart';
 import '../../tracking/application/tracker_sync_coordinator.dart';
 import '../../tracking/data/anilist_api_client.dart';
 import '../../tracking/data/mal_api_client.dart';
@@ -497,6 +499,12 @@ final mediaDetailsProvider = FutureProvider.autoDispose.family<MediaItem?, Strin
   String id,
 ) async {
   final policy = ref.watch(metadataContentPolicyProvider);
+  if (isSourceTitleId(id)) {
+    final MediaItem? item = await ref.watch(
+      sourceTitleDetailsProvider(id).future,
+    );
+    return item != null && policy.allowsMedia(item) ? item : null;
+  }
   final refresh = ref.isRefresh;
   final CatalogMode? mode = catalogModeForMediaId(id);
   if (mode == CatalogMode.tmdb) {

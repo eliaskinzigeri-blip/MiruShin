@@ -66,6 +66,8 @@ import '../../player/application/player_host.dart';
 import '../../player/domain/player_models.dart';
 import '../../player/presentation/player_host_layer.dart';
 import '../../settings/application/settings_state.dart';
+import '../../source_titles/source_title.dart';
+import '../../source_titles/source_title_providers.dart';
 import '../application/episode_resume.dart';
 import '../application/resume_choice.dart';
 import '../application/stream_selection_preferences.dart';
@@ -358,8 +360,44 @@ class _WatchPageState extends ConsumerState<WatchPage> {
         offer != null &&
         ref.read(metadataContentPolicyProvider).allowsSources(item)) {
       await _continueWith(offer);
+    } else if (!accepted && isSourceTitleId(item.id)) {
+      await _openSourceTitle(item, revision);
     }
   }
+
+  /// The addon that lists the title is its only source: open it directly, on
+  /// the season tapped on the title page.
+  Future<void> _openSourceTitle(MediaItem item, int revision) async {
+    final int? season = takeSourceSeason(item.id);
+    LegacyJsSearchResult? work;
+    try {
+      work = await ref.read(sourceTitleWorkProvider(item.id).future);
+    } on Object {
+      return; // The source list stays available.
+    }
+    bool current() =>
+        mounted && _resumeRevision == revision && _lastItem?.id == item.id;
+    if (work == null || !current() || _session?.source != null) return;
+    _pickSource(work);
+    if (season == null) return;
+    final Future<List<LegacyJsEpisode>> future = _sourceEpisodesFuture!;
+    try {
+      final List<LegacyJsEpisode> episodes = await future;
+      if (!current() ||
+          !identical(_sourceEpisodesFuture, future) ||
+          !episodes.any((episode) => episode.season == season)) {
+        return;
+      }
+      _pickSourceSeason(season);
+    } on Object {
+      return; // The episode picker reports the failure.
+    }
+  }
+
+  /// A page that covers the whole series gets every season of the addon.
+  void _pickFoundSource(LegacyJsSearchResult result) => _pickSource(
+    _usesSourceSeasonFlow(_lastItem) ? wholeSeries(result) : result,
+  );
 
   /// Takes the same steps as a user would. Whatever no longer works leaves the
   /// page at that step, where the choice goes on by hand.
@@ -1979,7 +2017,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
                                 _SourceSearchSection(
                                   item: _seasonSearchItem(item, session),
                                   selectedHref: session.source?.href,
-                                  onSourcePicked: _pickSource,
+                                  onSourcePicked: _pickFoundSource,
                                   onNetworkSourcePicked: _pickNetworkSource,
                                   networkItem: item,
                                   networkSource: _networkSource,
@@ -2399,11 +2437,12 @@ class _SourceSeasonPickerSection extends ConsumerWidget {
                           final int seasonNumber = group.season;
                           final List<LegacyJsEpisode> episodes = group.episodes;
                           final bool selected = seasonNumber == selectedSeason;
-                          final String label = _sourceSeasonLabel(
-                            context,
-                            item,
-                            seasonNumber,
-                          );
+                          final String named =
+                              '${episodes.first.raw['seasonName'] ?? ''}'
+                                  .trim();
+                          final String label = named.isNotEmpty
+                              ? named
+                              : _sourceSeasonLabel(context, item, seasonNumber);
                           final String posterUrl = _sourceSeasonPosterUrl(
                             item,
                             seasonNumber,
@@ -3979,7 +4018,7 @@ List<LegacyJsEpisode> _sourceSeasonEpisodes(
 
 bool _usesSourceSeasonFlow(MediaItem? item) {
   if (item == null || item.type == MediaType.movie) return false;
-  if (item.id.startsWith('tmdb:')) return true;
+  if (item.id.startsWith('tmdb:') || isSourceTitleId(item.id)) return true;
   return item.sourceProvider.trim().toLowerCase() == 'tmdb';
 }
 

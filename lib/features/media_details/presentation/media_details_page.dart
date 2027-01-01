@@ -53,6 +53,7 @@ import '../../player/domain/player_models.dart';
 import '../../player/presentation/player_host_layer.dart';
 import '../../profile/application/anilist_user_settings_provider.dart';
 import '../../settings/application/settings_state.dart';
+import '../../source_titles/season_selector.dart';
 import '../../tracking/application/anilist_library_provider.dart';
 import '../../tracking/application/tracker_library_provider.dart';
 import '../../tracking/domain/anilist_connections.dart';
@@ -364,6 +365,7 @@ class _DetailsBody extends ConsumerWidget {
           original: original,
           allowSources: allowSources,
         ),
+        if (original == null && allowSources) SeasonSelector(item: item),
         if (original != null &&
             !allowSources &&
             policy.allowsSelectedAddonSources(original))
@@ -424,7 +426,7 @@ class _DetailsBody extends ConsumerWidget {
               icon: const Icon(Icons.refresh),
               label: Text(context.t('Retry related content')),
             ),
-          if (mode == CatalogMode.tmdb && item.seasons.isNotEmpty) ...[
+          if (item.id.startsWith('tmdb:') && item.seasons.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.xxl),
             _SeasonsPanel(item: item),
           ],

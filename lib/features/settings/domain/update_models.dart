@@ -1,3 +1,5 @@
+import '../../../core/constants/app_constants.dart';
+
 enum DesktopUpdatePlatform { windows, macos, linux }
 
 class UpdateAsset {
@@ -62,7 +64,8 @@ int? releaseBuild(String tag, String? title) {
 }
 
 bool matchesReleaseAsset(String url, String tag, String name) {
-  const root = 'https://github.com/emp0ry/MiruShin/releases/download';
+  const root =
+      'https://github.com/${AppConstants.releaseRepository}/releases/download';
   return url == '$root/$tag/$name' ||
       url == '$root/${Uri.encodeComponent(tag)}/$name';
 }

@@ -28,7 +28,7 @@ import 'support/library_test_labels.dart';
 const _tag = 'v3.3.42+250';
 const _name = 'MiruShin-ios-v3.3.42.ipa';
 const _url =
-    'https://github.com/emp0ry/MiruShin/releases/download/$_tag/$_name';
+    'https://github.com/eliaskinzigeri-blip/MiruShin/releases/download/$_tag/$_name';
 const _side = IosDetection(
   os: '18.6',
   evidence: {'sideStore', 'renamed'},

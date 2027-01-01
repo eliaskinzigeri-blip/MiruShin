@@ -36,7 +36,7 @@ final updateCheckerProvider = FutureProvider<UpdateInfo?>((ref) async {
         await Dio(
           BaseOptions(connectTimeout: const Duration(seconds: 10)),
         ).get<dynamic>(
-          'https://api.github.com/repos/emp0ry/MiruShin/releases/latest',
+          'https://api.github.com/repos/${AppConstants.releaseRepository}/releases/latest',
           options: Options(
             headers: <String, String>{'Accept': 'application/vnd.github+json'},
             sendTimeout: const Duration(seconds: 10),
