@@ -1,9 +1,11 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/diagnostics/player_diagnostics.dart';
+import '../../../core/perso_build.dart';
 import '../../settings/application/settings_state.dart';
 import '../../settings/data/workspace_preferences_store.dart';
 import '../domain/player_models.dart';
@@ -15,6 +17,7 @@ final playerSettingsProvider =
 
 class PlayerSettingsController extends AsyncNotifier<PlayerSettings> {
   static const String _key = 'mirushin.player.settings';
+  static const String _nativeKey = 'perso.nativePlayer.v1';
 
   @override
   Future<PlayerSettings> build() async {
@@ -33,6 +36,14 @@ class PlayerSettingsController extends AsyncNotifier<PlayerSettings> {
       }
     } on Object {
       result = const PlayerSettings();
+    }
+    if (PersoBuild.nativePlayer &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        prefs.getBool(_nativeKey) != true) {
+      // Once: a choice made before AVPlayer was offered does not keep it away.
+      result = result.copyWith(playerBackend: PlayerBackend.auto);
+      await prefs.setString(_key, jsonEncode(result.toJson()));
+      await prefs.setBool(_nativeKey, true);
     }
     final String workspaceId = viewerId == null ? 'local' : 'anilist:$viewerId';
     final Object? scoped = WorkspacePreferencesStore(

@@ -152,6 +152,8 @@ List<PlaybackAttempt> buildPlaybackAttemptPlan({
   bool? fvpProxyEligible,
   bool? fvpDirectEligible,
   bool usesBrowserBackend = false,
+  bool nativeAvailable = false,
+  bool nativeFirst = false,
 }) {
   if (usesBrowserBackend) {
     return const <PlaybackAttempt>[
@@ -160,7 +162,10 @@ List<PlaybackAttempt> buildPlaybackAttemptPlan({
   }
 
   final List<PlayerBackend> backends = switch (preference) {
-    PlayerBackend.auto => <PlayerBackend>[
+    PlayerBackend.auto || PlayerBackend.native => <PlayerBackend>[
+      if (nativeAvailable &&
+          (nativeFirst || preference == PlayerBackend.native))
+        PlayerBackend.native,
       if (mpvAvailable) PlayerBackend.mpv,
       if (fvpAvailable) PlayerBackend.fvp,
     ],
@@ -180,6 +185,7 @@ List<PlaybackAttempt> buildPlaybackAttemptPlan({
           switch (backend) {
             PlayerBackend.mpv => mpvProxyEligible ?? true,
             PlayerBackend.fvp => fvpProxyEligible ?? true,
+            PlayerBackend.native => false,
             PlayerBackend.auto => true,
           })
         PlaybackAttempt(backend: backend, route: PlaybackRoute.localProxy),
@@ -187,6 +193,7 @@ List<PlaybackAttempt> buildPlaybackAttemptPlan({
           switch (backend) {
             PlayerBackend.mpv => mpvDirectEligible ?? true,
             PlayerBackend.fvp => fvpDirectEligible ?? true,
+            PlayerBackend.native => true,
             PlayerBackend.auto => true,
           })
         PlaybackAttempt(backend: backend, route: PlaybackRoute.direct),

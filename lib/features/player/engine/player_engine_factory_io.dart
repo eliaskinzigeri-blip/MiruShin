@@ -4,6 +4,7 @@ import '../domain/playback_attempt_plan.dart';
 import '../domain/player_models.dart';
 import 'fvp_player_engine.dart';
 import 'media_kit_player_engine.dart';
+import 'native_player_engine.dart';
 import 'player_engine.dart';
 import 'youtube_embed_player_engine.dart';
 
@@ -25,6 +26,7 @@ bool isPlayerEngineBackendAvailable(
       !Platform.isLinux &&
           !(Platform.isWindows && streamType == StreamType.dash),
     PlayerBackend.fvp => true,
+    PlayerBackend.native => Platform.isIOS,
   };
 }
 
@@ -50,6 +52,10 @@ bool isPlayerEngineRouteAvailable(
   return true;
 }
 
+/// AVPlayer opens the original address, and only on iOS.
+bool isNativePlaybackSource(String url, StreamType streamType) =>
+    Platform.isIOS && NativePlayerEngine.canPlay(url, streamType);
+
 bool get usesBrowserPlayerEngine => false;
 
 PlayerEngine createPlayerEngine({
@@ -66,5 +72,7 @@ PlayerEngine createPlayerEngine({
       return MediaKitPlayerEngine(initialAspectRatio: initialAspectRatio);
     case PlayerBackend.fvp:
       return FvpPlayerEngine(initialAspectRatio: initialAspectRatio);
+    case PlayerBackend.native:
+      return NativePlayerEngine(initialAspectRatio: initialAspectRatio);
   }
 }

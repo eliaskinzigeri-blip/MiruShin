@@ -18,7 +18,7 @@ enum StreamType { mp4, hls, dash, unknown }
 /// native source/platform combinations use MediaKit first, retry direct when
 /// the local proxy fails, then fall back to FVP through the same proxy/direct
 /// sequence.
-enum PlayerBackend { auto, mpv, fvp }
+enum PlayerBackend { auto, mpv, fvp, native }
 
 /// A session-only hint for opening the next episode. It is not a global
 /// player setting: each source must still pass the normal capability checks.
@@ -53,7 +53,12 @@ List<PlayerBackend> availablePlayerBackends({
   if (!isWeb && targetPlatform == TargetPlatform.linux) {
     return const <PlayerBackend>[PlayerBackend.auto, PlayerBackend.fvp];
   }
-  return PlayerBackend.values;
+  return <PlayerBackend>[
+    PlayerBackend.auto,
+    if (!isWeb && targetPlatform == TargetPlatform.iOS) PlayerBackend.native,
+    PlayerBackend.mpv,
+    PlayerBackend.fvp,
+  ];
 }
 
 PlayerBackend visiblePlayerBackend(
@@ -77,6 +82,8 @@ extension PlayerBackendLabel on PlayerBackend {
         return 'MPV / MediaKit';
       case PlayerBackend.fvp:
         return 'FVP / MDK';
+      case PlayerBackend.native:
+        return 'iOS (AVPlayer)';
     }
   }
 
@@ -88,6 +95,8 @@ extension PlayerBackendLabel on PlayerBackend {
         return 'MPV-like backend. Best for HLS, buffering, subtitles and speed.';
       case PlayerBackend.fvp:
         return 'Legacy FVP / MDK backend with improved buffering fallback.';
+      case PlayerBackend.native:
+        return 'The player of iOS: hardware decoding and best quality. Falls back to MPV.';
     }
   }
 }

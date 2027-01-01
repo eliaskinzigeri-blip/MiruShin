@@ -21,6 +21,9 @@ abstract final class PersoBuild {
   /// One row per work in the source list, then the choice of the season.
   static bool get groupSeasons => enabled;
 
+  /// AVPlayer first on iOS, mpv as a spare.
+  static bool get nativePlayer => enabled;
+
   /// Get the streams of the episode to continue before the tap.
   static bool get prepareNextEpisode => enabled;
 }

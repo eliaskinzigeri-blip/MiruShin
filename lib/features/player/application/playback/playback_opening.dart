@@ -727,6 +727,8 @@ extension _PlaybackOpening on PlaybackController {
             dashUsesHlsContainer: localSegmentedMedia,
           ),
       usesBrowserBackend: usesBrowserPlayerEngine,
+      nativeAvailable: isNativePlaybackSource(url, streamType),
+      nativeFirst: PersoBuild.nativePlayer,
     );
   }
 

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/deep_links/mirushin_deep_link.dart';
 import '../../../core/diagnostics/player_diagnostics.dart';
+import '../../../core/perso_build.dart';
 import '../../../core/platform/legacy_js_names.dart';
 import '../../../core/platform/tv_platform.dart';
 import '../../../shared/models/media_item.dart';
@@ -51,13 +52,13 @@ import 'resume_stability.dart';
 
 export '../domain/playback_failure.dart';
 
-part 'playback/playback_opening.dart';
-part 'playback/playback_resume.dart';
-part 'playback/playback_seeking.dart';
-part 'playback/playback_seek_previews.dart';
-part 'playback/playback_progress.dart';
 part 'playback/playback_ending.dart';
 part 'playback/playback_now_playing.dart';
+part 'playback/playback_opening.dart';
+part 'playback/playback_progress.dart';
+part 'playback/playback_resume.dart';
+part 'playback/playback_seek_previews.dart';
+part 'playback/playback_seeking.dart';
 part 'playback/playback_tv.dart';
 
 /// Hook the watch-party host uses to broadcast its global playback changes to

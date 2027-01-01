@@ -22,6 +22,8 @@ bool isPlayerEngineRouteAvailable(
   return backend == PlayerBackend.auto && route == PlaybackRoute.direct;
 }
 
+bool isNativePlaybackSource(String url, StreamType streamType) => false;
+
 bool get usesBrowserPlayerEngine => true;
 
 PlayerEngine createPlayerEngine({
