@@ -214,6 +214,9 @@ abstract class PlayerEngine implements Listenable {
 
   PlayerEngineState get value => state.value;
 
+  /// Shown next to the episode, to know which player is at work.
+  String get name => '';
+
   List<VideoSegment> get embeddedSegments => const [];
 
   Stream<PlayerEngineUiCommand> get uiCommands =>

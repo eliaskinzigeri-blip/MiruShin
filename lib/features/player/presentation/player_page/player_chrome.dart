@@ -220,6 +220,9 @@ class _PlayerChrome extends ConsumerWidget {
                         child: _TitleButton(
                           item: item ?? opening,
                           onPressed: onOpenTitle,
+                          player: PersoBuild.nativePlayer
+                              ? controller?.name ?? ''
+                              : '',
                         ),
                       ),
                       if (MediaQuery.sizeOf(context).width >= 480) ...<Widget>[
@@ -534,7 +537,12 @@ class _PlayerChrome extends ConsumerWidget {
 
 /// What is playing. Leads to the page of the title if there is one.
 class _TitleButton extends StatelessWidget {
-  const _TitleButton({required this.item, required this.onPressed});
+  final String player;
+  const _TitleButton({
+    this.player = '',
+    required this.item,
+    required this.onPressed,
+  });
 
   final MediaPlaybackItem item;
   final VoidCallback? onPressed;
@@ -574,7 +582,9 @@ class _TitleButton extends StatelessWidget {
           ),
           if (item.mediaType != MediaType.movie || item.subtitle.isNotEmpty)
             Text(
-              _episodeLabel(context, item),
+              player.isEmpty
+                  ? _episodeLabel(context, item)
+                  : '$player · ${_episodeLabel(context, item)}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: Colors.white.withValues(alpha: .72)),

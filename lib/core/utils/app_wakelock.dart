@@ -25,18 +25,13 @@ class AppWakelock {
 
   static const MethodChannel _display = MethodChannel('mirushin/display');
 
-  /// Restarts the idle timer of iOS. Enabling a lock that is already on sends
-  /// nothing to the system, which can still dim the screen during a video that
-  /// AVPlayer does not play.
+  /// Asks iOS again to keep the screen on, during a video that AVPlayer does
+  /// not play. The lock is never released for it: after a long time without a
+  /// touch, even an instant is enough for the system to dim the screen.
   static Future<void> refresh() {
     if (defaultTargetPlatform != TargetPlatform.iOS) return reassert();
     _pendingOperation = _pendingOperation.then((_) async {
       if (_owners.isEmpty) return;
-      try {
-        await WakelockPlus.disable();
-      } on Object {
-        // The lock is set again below.
-      }
       try {
         await WakelockPlus.enable();
         await _display.invokeMethod<void>('keepOn');

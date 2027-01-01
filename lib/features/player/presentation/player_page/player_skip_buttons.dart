@@ -155,7 +155,14 @@ class _AutoSkipWorkerState extends ConsumerState<_AutoSkipWorker> {
 }
 
 class _SkipButtons extends ConsumerStatefulWidget {
-  const _SkipButtons({required this.item, required this.controlsVisible});
+  const _SkipButtons({
+    required this.item,
+    required this.controlsVisible,
+    this.onNext,
+  });
+
+  /// Null when there is no other episode to open.
+  final VoidCallback? onNext;
 
   final MediaPlaybackItem item;
   final bool controlsVisible;
@@ -307,16 +314,39 @@ class _SkipButtonsState extends ConsumerState<_SkipButtons> {
       target = markers.endingEnd;
       label = 'Skip Ending';
     }
-    if (target == null) return const SizedBox.shrink();
+    // From the ending song to the last second, previews included.
+    final VoidCallback? next =
+        PersoBuild.groupSeasons &&
+            markers.hasEnding &&
+            p >= markers.endingStart! &&
+            (showEd || widget.controlsVisible) &&
+            !state.autoNextVisible
+        ? widget.onNext
+        : null;
+    if (target == null && next == null) return const SizedBox.shrink();
     return Positioned(
       right: 24,
       bottom: 116,
-      child: FilledButton.icon(
-        style: overlayActionButtonStyle(),
-        onPressed: () =>
-            ref.read(playbackControllerProvider.notifier).skipTo(target!),
-        icon: const Icon(Icons.skip_next_rounded),
-        label: Text(label!),
+      child: Wrap(
+        spacing: 12,
+        children: <Widget>[
+          if (target != null)
+            FilledButton.icon(
+              style: overlayActionButtonStyle(),
+              onPressed: () =>
+                  ref.read(playbackControllerProvider.notifier).skipTo(target!),
+              icon: const Icon(Icons.skip_next_rounded),
+              label: Text(label!),
+            ),
+          if (next != null)
+            FilledButton.icon(
+              key: const ValueKey<String>('ending-next'),
+              style: overlayActionButtonStyle(),
+              onPressed: next,
+              icon: const Icon(Icons.playlist_play_rounded),
+              label: const Text('Épisode suivant'),
+            ),
+        ],
       ),
     );
   }

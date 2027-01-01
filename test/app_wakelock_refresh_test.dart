@@ -19,7 +19,7 @@ class _Lock extends WakelockPlusPlatformInterface {
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('the idle timer of iOS is really restarted', () async {
+  test('the screen stays on without ever releasing the lock', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final native = <String>[];
@@ -40,7 +40,7 @@ void main() {
 
     await AppWakelock.acquire(owner);
     await AppWakelock.refresh();
-    expect(lock.calls, [true, false, true]);
+    expect(lock.calls, [true, true]);
     expect(native, ['keepOn']);
 
     await AppWakelock.release(owner);

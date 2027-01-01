@@ -149,6 +149,8 @@ class MediaKitPlayerEngine extends PlayerEngine {
   int _repeatedProxyErrorCount = 0;
 
   @override
+  String get name => 'mpv';
+  @override
   ValueListenable<PlayerEngineState> get state => _state;
 
   @override

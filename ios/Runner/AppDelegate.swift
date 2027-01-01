@@ -337,6 +337,7 @@ private final class InboxRefresh {
 
   private func keepDisplayOn() {
     guard UIApplication.shared.applicationState == .active else { return }
+    UIApplication.shared.isIdleTimerDisabled = true
     let previous = displayActivity
     displayActivity = ProcessInfo.processInfo.beginActivity(
       options: .idleDisplaySleepDisabled,

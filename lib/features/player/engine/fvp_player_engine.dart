@@ -172,6 +172,8 @@ class FvpPlayerEngine extends PlayerEngine {
   static int? _cachedMdkRuntimeVersion;
 
   @override
+  String get name => 'MDK';
+  @override
   ValueListenable<PlayerEngineState> get state => _state;
 
   @override

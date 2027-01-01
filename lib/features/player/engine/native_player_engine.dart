@@ -62,6 +62,8 @@ class NativePlayerEngine extends PlayerEngine {
   PlayerSource? _source;
 
   @override
+  String get name => 'AVPlayer';
+  @override
   ValueListenable<PlayerEngineState> get state => _state;
   @override
   void addListener(VoidCallback listener) => _state.addListener(listener);

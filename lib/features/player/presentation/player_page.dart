@@ -13,6 +13,7 @@ import '../../../app/theme/app_animations.dart';
 import '../../../app/theme/app_fonts.dart';
 import '../../../app/theme/app_radius.dart';
 import '../../../app/theme/editorial_theme.dart';
+import '../../../core/perso_build.dart';
 import '../../../core/platform/legacy_js_names.dart';
 import '../../../core/platform/tv_platform.dart';
 import '../../../core/responsive/browser_input.dart';
@@ -1528,6 +1529,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
                                   _SkipButtons(
                                     item: state.item ?? widget.item,
                                     controlsVisible: state.controlsVisible,
+                                    onNext:
+                                        (state.item ?? widget.item)
+                                                .ignoreProgress ||
+                                            !_playbackNotifier
+                                                .allowsEpisodeNavigation
+                                        ? null
+                                        : () => unawaited(
+                                            _exitPlayer(playNext: true),
+                                          ),
                                   ),
                                 if (state.lastSkippedFrom != null)
                                   Positioned(

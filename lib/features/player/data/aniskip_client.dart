@@ -22,6 +22,9 @@ class AniSkipClient {
   static const Duration _cacheTtl = Duration(hours: 2);
   static const int _maxCacheSize = 600;
 
+  /// Beyond this the source is another cut, not the same one without a card.
+  static const Duration _knownCut = Duration(seconds: 12);
+
   Future<SkipMarkers> getSkipMarkers({
     required int malId,
     required int episode,
@@ -58,20 +61,30 @@ class AniSkipClient {
     for (final Object? item in results) {
       final Map<String, dynamic> json = _asMap(item);
       final Duration? duration = _seconds(json['episodeLength']);
-      if (duration == null || !resolver.sameDuration(duration, measured)) {
-        continue;
-      }
+      if (duration == null) continue;
+      // Negative when the source is shorter than the video that was marked.
+      final Duration gap = measured - duration;
+      final bool exact = resolver.sameDuration(duration, measured);
+      if (!exact && gap.abs() > _knownCut) continue;
       final String? type = switch (json['skipType']) {
         'op' || 'mixed-op' => 'opening',
         'ed' || 'mixed-ed' => 'ending',
         _ => null,
       };
       final Map<String, dynamic> interval = _asMap(json['interval']);
-      final Duration? start = _seconds(interval['startTime']);
-      final Duration? end = _seconds(interval['endTime']);
-      if (start != null && end != null && type != null) {
-        candidates.add(VideoSegment(type, start, end));
+      Duration? start = _seconds(interval['startTime']);
+      Duration? end = _seconds(interval['endTime']);
+      if (start == null || end == null || type == null) continue;
+      if (!exact) {
+        // What is missing was cut before the first scene, so everything comes
+        // earlier by as much. Checked on the sound of Black Clover, within two
+        // seconds: keep them, rather than skip a part of the story.
+        start += gap;
+        end += gap - const Duration(seconds: 2);
+        if (start < Duration.zero) start = Duration.zero;
+        if (end - start < const Duration(seconds: 10)) continue;
       }
+      candidates.add(VideoSegment(type, start, end));
     }
     return SkipMarkers.fromSegments(
       resolver.resolve(duration: measured, sources: [candidates]),

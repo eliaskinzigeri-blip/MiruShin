@@ -8,6 +8,8 @@ Version personnelle de [MiruShin](https://github.com/emp0ry/MiruShin) (GPLv3), n
 - Un seul catalogue, AniList : plus rien à choisir.
 - Lecteur d'iOS (AVPlayer) par défaut : plus stable et plus fluide, en 1080p quand la source le permet. mpv reste en secours.
 - Au lancement d'un épisode : VF ou VOSTFR, puis la meilleure source de cette langue. La source précise se choisit d'un bouton.
+- Génériques : repères recalés quand la source est coupée autrement. Bouton « Épisode suivant » dès le générique de fin.
+- Le nom du lecteur (AVPlayer ou mpv) s'affiche à côté de l'épisode.
 - Si un lecteur vidéo échoue, le suivant démarre tout seul, dans la même langue et au même endroit.
 - Si la vidéo coupe en plein épisode, elle reprend au même endroit, d'abord avec un lien neuf du même lecteur. Après une perte de réseau, elle se reconnecte toute seule.
 - L'épisode à reprendre est préparé à l'avance.
