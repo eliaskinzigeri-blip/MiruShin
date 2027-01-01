@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/perso_build.dart';
 import '../../../core/platform/legacy_js_names.dart';
 import '../../../features/settings/application/settings_state.dart';
 import '../../../shared/models/media_item.dart';
@@ -514,12 +515,21 @@ final legacyJsSourceSearchProvider = FutureProvider.autoDispose
               languageCode,
               request.customQuery != null
                   ? <String>[request.customQuery!]
-                  : _queriesForLanguage(
-                      variants: variants,
-                      languageCode: languageCode,
-                      fallbackTitle: request.media.title,
-                      fallbackOriginalTitle: request.media.originalTitle,
-                    ),
+                  : <String>[
+                      // Synonyms hold titles in every language: the real
+                      // title always comes first.
+                      if (PersoBuild.groupSeasons && languageIndex == 0) ...[
+                        request.media.title,
+                        if (request.media.originalTitle.trim().isNotEmpty)
+                          request.media.originalTitle,
+                      ],
+                      ..._queriesForLanguage(
+                        variants: variants,
+                        languageCode: languageCode,
+                        fallbackTitle: request.media.title,
+                        fallbackOriginalTitle: request.media.originalTitle,
+                      ),
+                    ],
             );
             debugPrint(
               '[Addons] Search loading language $searchLabel '
@@ -573,7 +583,10 @@ final legacyJsSourceSearchProvider = FutureProvider.autoDispose
                       deduped[key] = result;
                     }
                   }
-                  if (results.isNotEmpty) {
+                  // Weak matches stay listed, but another title may do better.
+                  if (results.any(
+                    (r) => !PersoBuild.groupSeasons || r.score >= 0.6,
+                  )) {
                     matchedAddonIds.add(addon.id);
                     break;
                   }

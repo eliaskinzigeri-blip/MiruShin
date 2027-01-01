@@ -59,6 +59,8 @@ import '../../downloads/application/downloads_provider.dart';
 import '../../downloads/domain/download_models.dart';
 import '../../library/application/episode_progress_provider.dart';
 import '../../library/application/local_library_provider.dart';
+import '../../media_details/application/watch_order_provider.dart';
+import '../../media_details/domain/watch_order.dart';
 import '../../metadata/application/metadata_content_policy.dart';
 import '../../metadata/application/metadata_providers.dart';
 import '../../metadata/domain/anime_episode_metadata.dart';
@@ -67,6 +69,8 @@ import '../../player/application/player_host.dart';
 import '../../player/domain/player_models.dart';
 import '../../player/presentation/player_host_layer.dart';
 import '../../settings/application/settings_state.dart';
+import '../../source_titles/season_sheet.dart';
+import '../../source_titles/series_seasons.dart';
 import '../../source_titles/source_title.dart';
 import '../../source_titles/source_title_providers.dart';
 import '../application/episode_resume.dart';
@@ -265,6 +269,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
       return;
     }
     _session = null;
+    _series = null;
     _networkSource = null;
     _resumePending = false;
     _resumeSearching = false;
@@ -307,6 +312,18 @@ class _WatchPageState extends ConsumerState<WatchPage> {
   Future<void> _offerResume(MediaItem item) async {
     final int revision = ++_resumeRevision;
     _resumePending = true;
+    final SeasonPick? pick = takeSeasonPick(item.id);
+    if (pick != null) {
+      // Called while building: start after this frame.
+      await Future<void>.delayed(Duration.zero);
+      if (!mounted || _resumeRevision != revision) return;
+      setState(() {
+        _resumePending = false;
+        _series = pick.series;
+      });
+      _pickSource(pick.season);
+      return;
+    }
     ResumeOffer? offer;
     try {
       offer = await findVideoResume(
@@ -396,9 +413,86 @@ class _WatchPageState extends ConsumerState<WatchPage> {
   }
 
   /// A page that covers the whole series gets every season of the addon.
-  void _pickFoundSource(LegacyJsSearchResult result) => _pickSource(
-    _usesSourceSeasonFlow(_lastItem) ? wholeSeries(result) : result,
-  );
+  void _pickFoundSource(LegacyJsSearchResult result) {
+    if (_usesSourceSeasonFlow(_lastItem)) {
+      _pickSource(
+        wholeSeries(result is SeriesResult ? result.seasons.first : result),
+      );
+    } else if (result is SeriesResult) {
+      unawaited(_chooseSeason(result));
+    } else {
+      _series = null;
+      _pickSource(result);
+    }
+  }
+
+  /// The work whose seasons are offered on this page.
+  SeriesResult? _series;
+
+  Future<void> _chooseSeason(SeriesResult series) async {
+    final MediaItem? item = _lastItem;
+    if (item == null) return;
+    LegacyJsSearchResult? picked = series.seasons.length == 1
+        ? series.seasons.single
+        : null;
+    picked ??= await showSeasonSheet(
+      context,
+      series: series,
+      current: _session?.source?.href ?? seasonMatching(item, series)?.href,
+    );
+    if (picked == null || !mounted || _lastItem?.id != item.id) return;
+    final SeasonTarget target = await _seasonTarget(item, series, picked);
+    if (!mounted || _lastItem?.id != item.id) return;
+    switch (target) {
+      case StayHere():
+        _series = series;
+        _pickSource(picked);
+      case OtherEntry(item: final MediaItem entry):
+        rememberSeasonPick(entry.id, (series: series, season: picked));
+        context.pushReplacement(AppRoutes.watchPath(entry.id), extra: entry);
+      case LocalTitle():
+        final String id = sourceTitleId(series.title, reading: false);
+        rememberSourceSeason(id, seasonOf(picked));
+        context.pushReplacement(AppRoutes.watchPath(id));
+    }
+  }
+
+  Future<SeasonTarget> _seasonTarget(
+    MediaItem item,
+    SeriesResult series,
+    LegacyJsSearchResult picked,
+  ) async {
+    WatchOrder? order;
+    final int? malId = int.tryParse(item.externalIds['mal'] ?? '');
+    if (malId != null && malId > 0) {
+      try {
+        order = await ref
+            .read(watchOrderProvider(malId).future)
+            .timeout(const Duration(seconds: 4));
+      } on Object {
+        // Without the franchise only certain matches are used.
+      }
+    }
+    if (!mounted) return const LocalTitle();
+    bool absolute = false;
+    if (seasonOf(picked) > 1 && seasonOf(picked) < firstExtraSeason) {
+      try {
+        final List<LegacyJsEpisode> episodes = await _loadSourceEpisodes(
+          LegacyJsSourceRequest(addonId: picked.addonId, result: picked),
+        );
+        absolute = episodes.isNotEmpty && episodes.first.number > 1;
+      } on Object {
+        // The episode list reports the failure if it persists.
+      }
+    }
+    return seasonTarget(
+      item: item,
+      series: series,
+      picked: picked,
+      order: order,
+      absolute: absolute,
+    );
+  }
 
   /// Takes the same steps as a user would. Whatever no longer works leaves the
   /// page at that step, where the choice goes on by hand.
@@ -2042,13 +2136,33 @@ class _WatchPageState extends ConsumerState<WatchPage> {
                             : sourceArtworkLayer(
                                 _SourceSearchSection(
                                   item: _seasonSearchItem(item, session),
-                                  selectedHref: session.source?.href,
+                                  selectedHref:
+                                      _series?.href ?? session.source?.href,
                                   onSourcePicked: _pickFoundSource,
                                   onNetworkSourcePicked: _pickNetworkSource,
                                   networkItem: item,
                                   networkSource: _networkSource,
                                 ),
                               ),
+                      ),
+
+                    if (_visibleTab == 1 &&
+                        _networkSource == null &&
+                        _series != null &&
+                        _series!.seasons.length > 1 &&
+                        session.source != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+                        child: FilledButton.tonalIcon(
+                          key: const ValueKey<String>('watch-season-button'),
+                          onPressed: () => _chooseSeason(_series!),
+                          icon: const Icon(Icons.expand_more_rounded),
+                          label: Text(
+                            seasonNameOf(session.source!),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ),
 
                     // Tab 1: episode picker.
@@ -2692,7 +2806,9 @@ class _SourceSearchSectionState extends ConsumerState<_SourceSearchSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (enabledAddons.isNotEmpty && languageCodes.isNotEmpty) ...[
+        if (!PersoBuild.groupSeasons &&
+            enabledAddons.isNotEmpty &&
+            languageCodes.isNotEmpty) ...[
           SourceLanguagePriorityRow(
             languages: languageCodes,
             onMove: (code, direction) => langController.move(code, direction),

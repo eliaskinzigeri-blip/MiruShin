@@ -18,6 +18,9 @@ abstract final class PersoBuild {
   /// The screen never locks while the app is in the foreground.
   static bool get keepAwake => enabled;
 
+  /// One row per work in the source list, then the choice of the season.
+  static bool get groupSeasons => enabled;
+
   /// Get the streams of the episode to continue before the tap.
   static bool get prepareNextEpisode => enabled;
 }

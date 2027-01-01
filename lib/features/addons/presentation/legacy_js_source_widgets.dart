@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/localization/app_localizations.dart';
 import '../../../app/theme/app_radius.dart';
 import '../../../app/theme/app_spacing.dart';
+import '../../../core/perso_build.dart';
+import '../../source_titles/series_seasons.dart';
 import '../application/addon_capabilities.dart';
 import '../application/legacy_js_source_providers.dart';
 import '../application/legacy_reader_policy.dart';
@@ -212,7 +214,9 @@ class LegacyJsAddonSearchRow extends ConsumerWidget {
           hideCovers: reading && hideWebReaderCovers(addon),
           addonName: addon.manifest.sourceName,
           iconUrl: addon.manifest.iconUrl,
-          results: bundle.results,
+          results: reading || !PersoBuild.groupSeasons
+              ? bundle.results
+              : groupSeries(bundle.results),
           showMore: showMore,
           selectedHref: selectedHref,
           onToggleMore: onToggleMore,
