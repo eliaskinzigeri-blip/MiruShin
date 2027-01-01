@@ -69,6 +69,7 @@ import '../../player/domain/player_models.dart';
 import '../../player/presentation/player_host_layer.dart';
 import '../../settings/application/settings_state.dart';
 import '../../source_titles/anime_work.dart';
+import '../../source_titles/manga_handoff.dart';
 import '../../source_titles/season_sheet.dart';
 import '../../source_titles/series_seasons.dart';
 import '../../source_titles/source_title.dart';
@@ -280,6 +281,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
     _entry = null;
     _seasonItems = const <String, MediaItem>{};
     _rootId = null;
+    _root = null;
     _linking = null;
     _openingSource = false;
     _networkSource = null;
@@ -460,6 +462,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
   SeriesResult? _series;
   Map<String, MediaItem> _seasonItems = const <String, MediaItem>{};
   String? _rootId;
+  MediaItem? _root;
   bool _openingSource = false;
 
   Future<void>? _linking;
@@ -492,7 +495,8 @@ class _WatchPageState extends ConsumerState<WatchPage> {
   Future<void> _linkSeries(MediaItem item, SeriesResult series) async {
     final WatchOrder? order = await franchiseOf(_container, item);
     if (!mounted) return;
-    _rootId = animeEntries(item, order).first.id;
+    _root = animeEntries(item, order).first;
+    _rootId = _root!.id;
     _series = series;
     _seasonItems = seasonEntries(item: item, series: series, order: order);
     _linking = _seasonItems.length == series.seasons.length
@@ -664,6 +668,26 @@ class _WatchPageState extends ConsumerState<WatchPage> {
       seasonNumber: isSourceTitleId(item.id) ? seasonOf(next) : 1,
       episodes: episodes,
     );
+  }
+
+  /// Nothing is left to watch: the manga tells what follows.
+  Future<void> _offerScans() async {
+    final SeriesResult? series = _series;
+    final MediaItem? first = _root;
+    if (!PersoBuild.groupSeasons || series == null || first == null) return;
+    final MangaHandoff? handoff = await findMangaHandoff(
+      _container,
+      first,
+      series,
+    );
+    if (handoff == null ||
+        !mounted ||
+        !identical(_series, series) ||
+        _playerRouteInFlight ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    await showMangaHandoff(context, handoff, finished: true);
   }
 
   void _enterSeason(SeasonStep step) {
@@ -1940,6 +1964,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
           isResolving: false,
         );
       });
+      unawaited(_offerScans());
       return;
     }
 

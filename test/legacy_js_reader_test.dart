@@ -31,6 +31,7 @@ import 'package:mirushin/features/player/application/player_settings.dart';
 import 'package:mirushin/features/reader/reader_repository.dart';
 import 'package:mirushin/features/reader/reader_translation_picker.dart';
 import 'package:mirushin/features/settings/application/mirushin_backup_service.dart';
+import 'package:mirushin/features/source_titles/manga_handoff.dart';
 import 'package:mirushin/features/tracking/application/tracker_library_provider.dart';
 import 'package:mirushin/features/watch/application/resume_choice.dart';
 import 'package:mirushin/shared/models/media_item.dart';
@@ -181,6 +182,43 @@ class _Translations extends _Catalog {
                 'title': '$name $n',
                 'classification': 'adult',
               },
+        ];
+}
+
+class _Numbered extends _ReaderRuntime {
+  @override
+  Future<List<LegacyJsSearchResult>> searchResults({
+    required LegacyJsInstalledAddon addon,
+    required String keyword,
+    required String languageCode,
+    required List<LegacyJsTitleVariant> titleVariants,
+    bool Function()? shouldCancel,
+  }) async => [
+    LegacyJsSearchResult(
+      addonId: addon.id,
+      addonName: 'Book',
+      title: 'Edition',
+      image: '',
+      href: 'edition',
+      languageCode: languageCode,
+      query: keyword,
+      score: 1,
+      raw: const {},
+    ),
+  ];
+
+  @override
+  Future<Object?> readResource(
+    LegacyJsInstalledAddon addon,
+    String href, {
+    required bool pages,
+  }) async => pages
+      ? {
+          'paragraphs': ['Text $href'],
+        }
+      : [
+          for (var i = 1; i <= 200; i++)
+            {'number': '$i', 'href': 'chapter-$i', 'title': 'Chapitre $i'},
         ];
 }
 
@@ -1022,6 +1060,59 @@ void main() {
       },
     );
   }
+
+  testWidgets('the scans open where the anime stops', (tester) async {
+    final addon = LegacyJsInstalledAddon.fromJson({
+      'id': 'book',
+      'enabled': true,
+      'manifest': manifest('novel').toJson(),
+    });
+    SharedPreferences.setMockInitialValues({
+      'legacyAddons.enabled.v1': true,
+      'legacyAddons.acknowledgedIds.v1': <String>['book'],
+    });
+    const item = MediaItem(
+      id: 'anilist:manga:77',
+      title: 'Edition',
+      originalTitle: 'Edition',
+      overview: '',
+      type: MediaType.manga,
+      year: 2026,
+      posterUrl: '',
+      backdropUrl: '',
+      rating: 0,
+      genres: [],
+      sourceProvider: 'AniList',
+      statusLabel: '',
+      externalIds: {
+        'anilist': '77',
+        'anilist_type': 'MANGA',
+        'anilist_is_adult': 'false',
+      },
+    );
+    final runtime = _Numbered();
+    rememberReadingStart(item.id, 181);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          readerRepositoryProvider.overrideWithValue(null),
+          _emptyMangaLibrary,
+          universalAddonsProvider.overrideWith(_NoNetwork.new),
+          legacyJsAddonsProvider.overrideWith(() => _Installed(addon)),
+          legacyJsRuntimeProvider.overrideWith((_) => runtime),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: const [_Strings()],
+          theme: EditorialTheme.fromLegacy(AppTheme.dark()),
+          home: const LibraryAddonReadingSourcesPage(item: item),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Text chapter-181'), findsOneWidget);
+    // Used once: the next visit is a normal one.
+    expect(takeReadingStart(item.id), isNull);
+  });
 
   testWidgets('browse, move between chapters, resume and revoke access', (
     tester,

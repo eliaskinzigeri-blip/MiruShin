@@ -9,6 +9,8 @@ import '../../shared/models/media_item.dart';
 import '../media_details/application/watch_order_provider.dart';
 import '../media_details/domain/watch_order.dart';
 import 'anime_work.dart';
+import 'manga_chapter.dart';
+import 'manga_handoff.dart';
 import 'series_seasons.dart';
 import 'source_title.dart';
 import 'source_title_providers.dart';
@@ -19,6 +21,17 @@ final animeSeasonsProvider = FutureProvider.autoDispose
     .family<AnimeWork?, AnimePage>((Ref ref, AnimePage page) async {
       final AnimeWork? found = await findAnimeWork(ref.container, page.item);
       return found != null && found.work.isMain ? found : null;
+    });
+
+/// Where the scans go on after the last season available.
+final animeScanProvider = FutureProvider.autoDispose
+    .family<MangaHandoff?, AnimePage>((Ref ref, AnimePage page) async {
+      final AnimeWork? found = await ref.watch(
+        animeSeasonsProvider(page).future,
+      );
+      return found == null
+          ? null
+          : findMangaHandoff(ref.container, page.item, found.work);
     });
 
 @immutable
@@ -82,6 +95,9 @@ class SeasonSelector extends ConsumerWidget {
     final AnimeWork? found = ref
         .watch(animeSeasonsProvider(AnimePage(item)))
         .value;
+    final MangaHandoff? scan = ref
+        .watch(animeScanProvider(AnimePage(item)))
+        .value;
     final Widget seasons = _SeasonBar(<Widget>[
       for (final season in found?.work.seasons ?? const [])
         ActionChip(
@@ -116,6 +132,22 @@ class SeasonSelector extends ConsumerWidget {
           name: 'version-selector',
           least: 1,
         ),
+        if (scan != null)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.sm),
+            child: ActionChip(
+              key: const ValueKey<String>('scan-button'),
+              avatar: const Icon(Icons.menu_book_rounded, size: 18),
+              label: _label(
+                'Suite en scan · ch. ${chapterLabel(scan.chapter)}',
+              ),
+              onPressed: () async {
+                await showMangaHandoff(context, scan);
+                // The chapter may have been corrected.
+                if (context.mounted) ref.invalidate(animeScanProvider);
+              },
+            ),
+          ),
       ],
     );
   }

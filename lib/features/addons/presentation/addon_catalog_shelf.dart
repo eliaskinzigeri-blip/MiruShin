@@ -15,6 +15,8 @@ import '../../metadata/application/metadata_content_policy.dart';
 import '../../mirushin_id/application/mirushin_id_controller.dart';
 import '../../mirushin_id/application/portable_journal.dart';
 import '../../settings/application/content_safety_preferences.dart';
+import '../../source_titles/anime_work.dart';
+import '../../source_titles/manga_handoff.dart';
 import '../../watch/application/resume_choice.dart';
 import '../../watch/presentation/resume_sheet.dart';
 import '../../watch/presentation/resume_title.dart';
@@ -339,9 +341,76 @@ class _LibraryAddonReadingSourcesPageState
     _tab = 1;
   });
 
+  /// Opens the manga at the chapter where the anime stops. The list of sources
+  /// stays available when no addon has it.
+  Future<bool> _startAt(MediaItem item, double chapter, int revision) async {
+    // The first lines run while the page is being created.
+    await Future<void>.delayed(Duration.zero);
+    bool current() => mounted && _resumeRevision == revision;
+    if (!mounted || !current()) return true;
+    setState(() => _resumeSearching = true);
+    final container = ProviderScope.containerOf(context, listen: false);
+    try {
+      await ref.read(contentSafetyPreferencesProvider.future);
+      if (!current()) return true;
+      await ref.read(legacyJsAddonsProvider.notifier).ensureLoaded();
+      if (!current()) return true;
+      final access = await ref.read(legacyAddonAccessProvider.future);
+      if (!current()) return true;
+      final content = ref.read(metadataContentPolicyProvider);
+      for (final addon in ref.read(legacyJsAddonsProvider).enabledOrdered) {
+        if (!access.allows(addon.id) ||
+            !canBrowseLegacyJsReader(addon, content)) {
+          continue;
+        }
+        final search = legacyJsReaderSearchProvider(
+          LegacyJsSourceSearchRequest(
+            media: item,
+            languageCodes: ref.read(legacyJsSourceLanguagesProvider),
+            addonId: addon.id,
+          ),
+        );
+        final bundle = await readOnce(
+          container,
+          search,
+          () => container
+              .read(search.future)
+              .timeout(const Duration(seconds: 20)),
+        );
+        if (!current()) return true;
+        final match = bundle.results.firstOrNull;
+        if (match == null ||
+            match.score < 0.6 ||
+            !validReaderMatch(match, legacyReaderPolicy(addon, content))) {
+          continue;
+        }
+        setState(() {
+          _resumePending = false;
+          _resumeSearching = false;
+          _reader = (addon: addon, match: match);
+          _resume = ResumeChoice(
+            addon: addon.id,
+            addonName: addon.manifest.sourceName,
+            match: match,
+            number: chapter,
+          );
+          _tab = 1;
+        });
+        return true;
+      }
+    } on Object catch (error) {
+      debugPrint('[Scans] start: ${error.runtimeType}');
+    }
+    if (current()) setState(() => _resumeSearching = false);
+    return false;
+  }
+
   Future<void> _offerResume() async {
     final revision = ++_resumeRevision;
     final item = widget.item;
+    final start = takeReadingStart(item.id);
+    if (start != null && await _startAt(item, start, revision)) return;
+    if (!mounted || _resumeRevision != revision) return;
     ReadingResume? found;
     try {
       found = await findReadingResume(ref, item);

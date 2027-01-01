@@ -14,15 +14,18 @@ import 'package:mirushin/features/addons/domain/legacy_js_models.dart';
 import 'package:mirushin/features/downloads/application/downloads_provider.dart';
 import 'package:mirushin/features/downloads/domain/download_models.dart';
 import 'package:mirushin/features/library/application/local_library_provider.dart';
+import 'package:mirushin/features/media_details/application/anilist_connections.dart';
 import 'package:mirushin/features/media_details/application/watch_order_provider.dart';
 import 'package:mirushin/features/media_details/domain/watch_order.dart';
 import 'package:mirushin/features/metadata/application/metadata_providers.dart';
 import 'package:mirushin/features/player/application/player_host.dart';
 import 'package:mirushin/features/player/domain/player_models.dart';
+import 'package:mirushin/features/source_titles/manga_handoff.dart';
 import 'package:mirushin/features/source_titles/season_selector.dart';
 import 'package:mirushin/features/source_titles/series_seasons.dart';
 import 'package:mirushin/features/source_titles/source_title.dart';
 import 'package:mirushin/features/source_titles/source_title_providers.dart';
+import 'package:mirushin/features/tracking/domain/anilist_connections.dart';
 import 'package:mirushin/features/watch/presentation/watch_page.dart';
 import 'package:mirushin/shared/models/library_item.dart';
 import 'package:mirushin/shared/models/media_item.dart';
@@ -243,6 +246,23 @@ class _Host extends PlayerHost {
   }
 }
 
+final _jjkManga = _entry(99, 'Jujutsu Kaisen', format: 'MANGA').copyWith(
+  externalIds: {
+    'anilist': '99',
+    'anilist_type': 'MANGA',
+    'anilist_format': 'MANGA',
+    'anilist_is_adult': 'false',
+  },
+);
+
+class _Ends implements MangaUpdates {
+  @override
+  Future<MangaEnd?> endOf(MediaItem manga) async => (
+    end: 'Vol 8, Chap 63 (S1) / Vol 16, Chap 137 (S2)',
+    url: 'https://www.mangaupdates.com/series/x',
+  );
+}
+
 class _Library extends LocalLibraryController {
   @override
   List<LibraryItem> build() => [];
@@ -291,6 +311,14 @@ Future<(_Runtime, _Host, GoRouter)> _open(
         legacyJsAddonsProvider.overrideWith(_Addons.new),
         legacyJsRuntimeProvider.overrideWith((ref) => runtime),
         playerHostProvider.overrideWith(() => host),
+        titleConnectionsProvider.overrideWith(
+          (ref, key) async => TitleConnections(1, {
+            CreditSection.relations: CreditPage([
+              if (key.anilist == 1) Credit(media: _jjkManga, role: 'Source'),
+            ]),
+          }),
+        ),
+        mangaUpdatesProvider.overrideWithValue(_Ends()),
         localLibraryProvider.overrideWith(_Library.new),
         downloadsProvider.overrideWith(_Downloads.new),
         mediaDetailsProvider.overrideWith(
@@ -475,6 +503,14 @@ void main() {
     });
   });
 
+  // First: the tests share one queue of AniList requests.
+  testWidgets('an anime that is not found shows the search', (tester) async {
+    final item = _entry(5, 'Inconnu');
+    await _open(tester, item, [item], {});
+    expect(find.text('Find Sources'), findsOneWidget);
+    await _close(tester);
+  });
+
   testWidgets('One Piece opens on its episodes, without the search', (
     tester,
   ) async {
@@ -539,6 +575,41 @@ void main() {
     );
     expect(find.text('Saison 2'), findsOneWidget);
     expect((await LastSeason.of('anilist:1'))?.id, 'anilist:3');
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets('after the last season, the scans take over', (tester) async {
+    final s1 = _entry(1, 'Jujutsu Kaisen');
+    final s2 = _entry(3, 'Jujutsu Kaisen 2nd Season');
+    final (_, host, router) = await _open(
+      tester,
+      s1,
+      [s1, s2],
+      {'Jujutsu Kaisen': _jjk},
+    );
+    // Season 1 is not the end: season 2 comes first.
+    host.results.addAll([
+      const PlayerNextEpisodeResult(),
+      const PlayerNextEpisodeResult(),
+      const PlayerNextEpisodeResult(),
+      const PlayerNextEpisodeResult(),
+    ]);
+    await tester.ensureVisible(find.textContaining('Partie 1-3').first);
+    await tester.tap(find.textContaining('Partie 1-3').first);
+    await _settle(tester);
+    expect(host.opened.last.bundle.episode.title, 'Partie 2-3');
+    expect(find.text('La suite n\'est pas encore sortie'), findsOneWidget);
+    expect(find.text('Lire le chapitre 138'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('scan-start')));
+    await _settle(tester);
+    expect(
+      Uri.decodeComponent(
+        router.routerDelegate.currentConfiguration.last.matchedLocation,
+      ),
+      '/watch/${_jjkManga.id}',
+    );
     expect(tester.takeException(), isNull);
     await _close(tester);
   });
@@ -627,13 +698,6 @@ void main() {
     expect(find.text('Find Sources'), findsNothing);
     expect(find.textContaining('Partie 1-1'), findsWidgets);
     expect(find.byKey(const ValueKey('watch-season-button')), findsNothing);
-    await _close(tester);
-  });
-
-  testWidgets('an anime that is not found shows the search', (tester) async {
-    final item = _entry(5, 'Inconnu');
-    await _open(tester, item, [item], {});
-    expect(find.text('Find Sources'), findsOneWidget);
     await _close(tester);
   });
 }
