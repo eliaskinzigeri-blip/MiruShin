@@ -41,6 +41,14 @@ extension _PlaybackEnding on PlaybackController {
           direct: attempt.disableProxy,
         );
       }
+      // It works again: an earlier cut no longer counts against the servers.
+      if (_provenPlaybackRoute != null &&
+          playback.isPlaying &&
+          playback.position >= openedAt + const Duration(seconds: 30)) {
+        _reconnections = 0;
+        _failedServers.clear();
+        _automaticStreamRefreshUsed = false;
+      }
       _engineStateEventEpoch++;
       _evaluatePlaybackProgress(engine);
       _maybeStartProgressiveSeekPreviews();

@@ -4,12 +4,14 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mirushin/core/perso_build.dart';
+import 'package:mirushin/features/addons/domain/legacy_js_models.dart';
 import 'package:mirushin/features/catalog/application/catalog_mode.dart';
 import 'package:mirushin/features/library/application/canonical_library_repository.dart';
 import 'package:mirushin/features/library/data/canonical_library_database.dart';
 import 'package:mirushin/features/player/application/playback_controller.dart';
 import 'package:mirushin/features/player/domain/player_models.dart';
 import 'package:mirushin/features/player/engine/player_engine.dart';
+import 'package:mirushin/features/watch/domain/normalized_models.dart';
 import 'package:mirushin/shared/models/media_item.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -136,6 +138,112 @@ void main() {
     expect(opened.last.$2, const Duration(seconds: 82));
     expect(state.server?.name, '[VF] Uqload');
     expect(state.error, isNull);
+  });
+
+  test('a stream lost while playing goes on where it was', () async {
+    for (final (refreshed, cut) in [
+      (true, false),
+      (false, false),
+      (true, true),
+    ]) {
+      final opened = <(String, Duration?)>[];
+      final engines = <_Engine>[];
+      final dead = <String>{};
+      var refreshes = 0;
+      final database = CanonicalLibraryDatabase(NativeDatabase.memory());
+      final container = ProviderContainer(
+        overrides: [
+          canonicalLibraryDatabaseProvider.overrideWithValue(database),
+          playerEngineBuilderProvider.overrideWithValue(({
+            double? initialAspectRatio,
+            required PlayerBackend backend,
+            required bool youtubeEmbed,
+          }) {
+            final engine = _Engine(opened, dead);
+            engines.add(engine);
+            return engine;
+          }),
+        ],
+      );
+      final servers = [_server('[VF] VOE'), _server('[VF] Uqload')];
+      await container
+          .read(playbackControllerProvider.notifier)
+          .load(
+            MediaPlaybackItem(
+              id: 'anilist:10',
+              title: 'Test',
+              mediaType: MediaType.anime,
+              servers: servers,
+              refreshStreams: (_) async {
+                refreshes++;
+                if (!refreshed || (cut && dead.isNotEmpty)) {
+                  throw StateError('offline');
+                }
+                final fresh = [
+                  for (final server in servers)
+                    NormalizedServer(
+                      id: server.id,
+                      title: server.name,
+                      streamUrl: '${server.url}?neuf=1',
+                    ),
+                ];
+                return NormalizedStreamBundle(
+                  addonId: 'vf',
+                  episode: const LegacyJsEpisode(
+                    number: 1,
+                    href: '1',
+                    title: '1',
+                    image: '',
+                    description: '',
+                    duration: '',
+                  ),
+                  selectedServer: fresh.first,
+                  availableServers: fresh,
+                );
+              },
+            ),
+          );
+      PlayerEngineState at(Duration position, {String? error}) =>
+          engines.last._state.value.copyWith(
+            isInitialized: true,
+            hasVideoSurface: true,
+            duration: const Duration(minutes: 24),
+            position: position,
+            hasError: error != null,
+            errorDescription: error,
+          );
+      engines.last._state.value = at(const Duration(minutes: 12));
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      if (!refreshed) dead.add('VOE');
+      if (cut) dead.add('VF');
+      // mpv reports the error with a position that is already back to zero.
+      engines.last._state.value = at(Duration.zero, error: 'HTTP 403');
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+
+      if (cut) {
+        // No connection at all: it waits instead of stopping on an error.
+        final waiting = container.read(playbackControllerProvider);
+        expect(waiting.error, isNull);
+        expect(waiting.loading, isTrue);
+        dead.clear();
+        await Future<void>.delayed(const Duration(seconds: 3));
+        expect(container.read(playbackControllerProvider).error, isNull);
+      }
+      expect(refreshes, cut ? 2 : 1);
+      expect(
+        opened.last.$1,
+        cut
+            ? '[VF] Uqload.mp4?neuf=1' // The last one tried, with a new link.
+            : refreshed
+            ? '[VF] VOE.mp4?neuf=1'
+            : '[VF] Uqload.mp4',
+        reason: 'refreshed: $refreshed',
+      );
+      expect(opened.last.$2, const Duration(minutes: 12));
+      await container.read(playbackControllerProvider.notifier).stop();
+      container.dispose();
+      await database.close();
+    }
   });
 
   test('it never moves from VF to VOSTFR, and reports the error', () async {

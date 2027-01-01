@@ -6,8 +6,9 @@ Version personnelle de [MiruShin](https://github.com/emp0ry/MiruShin) (GPLv3), n
 - Recherche : le vrai titre d'abord, sans résultats sans rapport.
 - Un seul catalogue, AniList : plus rien à choisir.
 - Si un lecteur vidéo échoue, le suivant démarre tout seul, dans la même langue et au même endroit.
+- Si la vidéo coupe en plein épisode, elle reprend au même endroit, d'abord avec un lien neuf du même lecteur. Après une perte de réseau, elle se reconnecte toute seule.
 - L'épisode à reprendre est préparé à l'avance.
-- L'écran ne se verrouille plus tant que l'app est ouverte.
+- L'écran ne se verrouille plus et ne s'assombrit plus tant que l'app est ouverte, aussi avec le lecteur mpv.
 - Titres absents d'AniList : affiche, synopsis et saisons viennent des modules ; les titres enregistrés sont dans Bibliothèque > Addons.
 - Sélecteur de saisons directement sur la fiche.
 

@@ -7,6 +7,14 @@ const Duration _playbackStartupBudget = Duration(seconds: 45);
 /// With another server ready, a silent one does not deserve 45 seconds.
 const Duration _spareServerStartupBudget = Duration(seconds: 15);
 
+/// How long to wait before each new connection during an episode.
+const List<Duration> _reconnectDelays = <Duration>[
+  Duration(seconds: 2),
+  Duration(seconds: 5),
+  Duration(seconds: 10),
+  Duration(seconds: 20),
+];
+
 /// The next server to try by itself: same dub, in the order of the addon,
 /// which lists the most reliable ones first. Never switches VF to VOSTFR.
 @visibleForTesting
@@ -575,6 +583,7 @@ extension _PlaybackOpening on PlaybackController {
       )) {
         return;
       }
+      if (_reconnectLater(error, fallbackPosition, fallbackAutoplay)) return;
       _state = _state.copyWith(
         clearEngine: true,
         loading: false,
@@ -614,6 +623,14 @@ extension _PlaybackOpening on PlaybackController {
     if (position <= const Duration(seconds: 3) &&
         requestedPosition > position) {
       position = requestedPosition;
+    }
+    // A backend that loses its stream can report 0:00 with the error. What was
+    // really watched is known, and follows every seek of the user.
+    if (position <= const Duration(seconds: 3) &&
+        _queuedSeekTarget == null &&
+        _settlingSeekTarget == null &&
+        _maxObservedPosition > position) {
+      position = _maxObservedPosition;
     }
 
     final DateTime? guardUntil = _resumeGuardUntil;
@@ -749,8 +766,35 @@ extension _PlaybackOpening on PlaybackController {
         ? null
         : _spareServerFor(item, server);
     // A refused or dead link fails the same way with every engine: move on.
-    final bool dead =
-        spare != null && PlaybackFailure.classify(error).transport;
+    // A link lost while playing did work: get a fresh one first.
+    final PlaybackFailure failure = PlaybackFailure.classify(error);
+    final bool renewable =
+        _startupDeadline == null &&
+        (failure.refresh || failure == PlaybackFailure.unknown) &&
+        !_automaticStreamRefreshUsed &&
+        item?.refreshStreams != null;
+    final bool dead = spare != null && failure.transport && !renewable;
+    bool openSpare() {
+      if (spare == null) return false;
+      _failedServers.add(server!.id);
+      debugPrint(
+        'Playback fallback: ${server.name} failed; ${spare.name} next.',
+      );
+      unawaited(
+        _open(
+          item: item!,
+          server: spare,
+          quality: _initialQuality(spare),
+          position: position,
+          autoplay: autoplay,
+          voiceover: _voiceoverById(spare.voiceovers, spare.voiceoverId),
+          clearVoiceover: spare.voiceoverId == null,
+          attemptFailures: failures,
+        ),
+      );
+      return true;
+    }
+
     if (!dead &&
         _recoverOnSameServer(
           error: error,
@@ -760,25 +804,12 @@ extension _PlaybackOpening on PlaybackController {
           position: position,
           autoplay: autoplay,
           preserveAspectRatio: preserveAspectRatio,
+          lastResort: openSpare,
+          renew: renewable,
         )) {
       return true;
     }
-    if (spare == null) return false;
-    _failedServers.add(server!.id);
-    debugPrint('Playback fallback: ${server.name} failed; ${spare.name} next.');
-    unawaited(
-      _open(
-        item: item!,
-        server: spare,
-        quality: _initialQuality(spare),
-        position: position,
-        autoplay: autoplay,
-        voiceover: _voiceoverById(spare.voiceovers, spare.voiceoverId),
-        clearVoiceover: spare.voiceoverId == null,
-        attemptFailures: failures,
-      ),
-    );
-    return true;
+    return openSpare();
   }
 
   bool _recoverOnSameServer({
@@ -788,6 +819,8 @@ extension _PlaybackOpening on PlaybackController {
     required List<String> failures,
     required Duration position,
     required bool autoplay,
+    required bool Function() lastResort,
+    required bool renew,
     double? preserveAspectRatio,
   }) {
     bool next() => _tryNextPlaybackAttempt(
@@ -851,22 +884,84 @@ extension _PlaybackOpening on PlaybackController {
           attempts[failedAttemptIndex + 1].route,
         ) &&
         next();
-    if (!unavailable && next()) return true;
+    if (!unavailable && !renew && next()) return true;
     if (!_automaticStreamRefreshUsed &&
         _state.item?.refreshStreams != null &&
-        failure.refresh) {
+        (failure.refresh || renew)) {
       _automaticStreamRefreshUsed = true;
       _retryPosition = position;
       unawaited(
         _retry(
           refreshBudget: budget,
           requireExactStream: denied,
-          onRefreshFailure: unavailable ? alternateRoute : next,
+          onRefreshFailure: () =>
+              (unavailable ? alternateRoute() : next()) || lastResort(),
         ),
       );
       return true;
     }
     return unavailable && alternateRoute();
+  }
+
+  /// Every server failed during an episode that was playing: the connection is
+  /// the likely cause. Waits a little and asks for fresh links, instead of
+  /// stopping on an error. Returns false when waiting cannot help.
+  bool _reconnectLater(Object error, Duration position, bool autoplay) {
+    final MediaPlaybackItem? item = _state.item;
+    final MediaServer? server = _state.server;
+    if (item?.refreshStreams == null ||
+        server == null ||
+        server.addonMedia != null ||
+        _syncSink != null ||
+        _tv != null ||
+        _isOfflineLocalServer(server) ||
+        _maxObservedPosition < const Duration(seconds: 5) ||
+        _reconnections >= _reconnectDelays.length) {
+      return false;
+    }
+    switch (PlaybackFailure.classify(error)) {
+      case PlaybackFailure.offline:
+      case PlaybackFailure.timeout:
+      case PlaybackFailure.expired:
+      case PlaybackFailure.missing:
+      case PlaybackFailure.throttled:
+      case PlaybackFailure.unknown:
+        break;
+      default:
+        return false;
+    }
+    final Duration delay = _reconnectDelays[_reconnections++];
+    final PlayerEngine? engine = _engineForDispose ?? _state.engine;
+    final int generation = ++_playbackGeneration;
+    _engineForDispose = null;
+    _retryPosition = position;
+    _state = _state.copyWith(
+      clearEngine: true,
+      clearError: true,
+      loading: true,
+      phase: PlaybackPhase.recovering,
+      desiredPlaying: autoplay,
+    );
+    debugPrint(
+      'Playback reconnection $_reconnections in ${delay.inSeconds}s '
+      'at ${position.inSeconds}s.',
+    );
+    if (engine != null) unawaited(_disposeEngineOnce(engine));
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(delay, () {
+      if (!_ref.mounted || generation != _playbackGeneration) return;
+      _failedServers.clear();
+      _automaticStreamRefreshUsed = true;
+      _startupDeadline = DateTime.now().add(_playbackStartupBudget);
+      unawaited(
+        _retry(
+          refreshBudget: const Duration(seconds: 15),
+          onRefreshFailure: () =>
+              _reconnectLater(PlaybackFailure.offline.name, position, autoplay),
+        ),
+      );
+    });
+    return true;
   }
 
   bool _tryNextPlaybackAttempt({
@@ -973,6 +1068,13 @@ extension _PlaybackOpening on PlaybackController {
         position: _retryPosition,
         autoplay: _autoplayForSourceChange(engine),
         preserveAspectRatio: engine.state.value.aspectRatio,
+      )) {
+        return;
+      }
+      if (_reconnectLater(
+        error,
+        _retryPosition,
+        _autoplayForSourceChange(engine),
       )) {
         return;
       }

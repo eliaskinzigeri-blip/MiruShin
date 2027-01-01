@@ -73,6 +73,7 @@ class _MiruShinAppState extends ConsumerState<MiruShinApp>
       : _router;
   late final ProviderContainer _providerContainer;
   late final AppLifecycleListener _lifecycleListener;
+  Timer? _displayTimer;
   late final PlaybackController _playbackController;
   late final LegacyJsRuntime _legacyJsRuntime;
   late final AddonTransport _addonTransport;
@@ -126,11 +127,21 @@ class _MiruShinAppState extends ConsumerState<MiruShinApp>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       MiruShinDeepLinkService.instance.markNavigationReady(_router);
     });
-    if (PersoBuild.keepAwake) unawaited(AppWakelock.acquire(this));
+    if (PersoBuild.keepAwake) {
+      unawaited(AppWakelock.acquire(this).then((_) => AppWakelock.refresh()));
+      // Shorter than the shortest automatic lock, which is 30 seconds.
+      _displayTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        if (WidgetsBinding.instance.lifecycleState !=
+            AppLifecycleState.resumed) {
+          return;
+        }
+        unawaited(AppWakelock.refresh());
+      });
+    }
     _lifecycleListener = AppLifecycleListener(
       // iOS may reset the idle timer while the app is in the background.
       onResume: PersoBuild.keepAwake
-          ? () => unawaited(AppWakelock.reassert())
+          ? () => unawaited(AppWakelock.refresh())
           : null,
       onDetach: () => unawaited(_cleanupForExit()),
       onExitRequested: () async {
@@ -157,6 +168,7 @@ class _MiruShinAppState extends ConsumerState<MiruShinApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     MiruShinDeepLinkService.instance.detachRouter(_router);
+    _displayTimer?.cancel();
     _lifecycleListener.dispose();
     unawaited(_cleanupForExit().then((_) => _nativeExitHandshake.detach()));
     CloudflareChallengeService.instance.registerSolver(null);

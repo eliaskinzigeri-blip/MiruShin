@@ -148,6 +148,8 @@ private final class InboxRefresh {
   private var lastArtworkUrl = ""
   private var cachedArtwork: UIImage?
   private var lastAgeBand: String?
+  private var displayActivity: NSObjectProtocol?
+  private var displayObserver: NSObjectProtocol?
 
   override func application(
     _ application: UIApplication,
@@ -246,6 +248,20 @@ private final class InboxRefresh {
       self?.handleCall(call, result: result)
     }
 
+    // mpv draws the video itself, so iOS does not know that one is playing.
+    let displayChannel = FlutterMethodChannel(
+      name: "mirushin/display",
+      binaryMessenger: msReg.messenger()
+    )
+    displayChannel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "keepOn" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self?.keepDisplayOn()
+      result(nil)
+    }
+
     // Native player channel (AVPlayerViewController handoff for iOS PiP)
     guard let npReg = engineBridge.pluginRegistry.registrar(forPlugin: "MiruShinNativePlayer") else {
       return
@@ -315,6 +331,29 @@ private final class InboxRefresh {
     #else
     return nil
     #endif
+  }
+
+  // MARK: - Display
+
+  private func keepDisplayOn() {
+    guard UIApplication.shared.applicationState == .active else { return }
+    let previous = displayActivity
+    displayActivity = ProcessInfo.processInfo.beginActivity(
+      options: .idleDisplaySleepDisabled,
+      reason: "Video playback"
+    )
+    if let previous { ProcessInfo.processInfo.endActivity(previous) }
+    if displayObserver == nil {
+      displayObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        guard let self, let activity = self.displayActivity else { return }
+        self.displayActivity = nil
+        ProcessInfo.processInfo.endActivity(activity)
+      }
+    }
   }
 
   // MARK: - Media session method handler

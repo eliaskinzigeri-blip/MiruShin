@@ -330,6 +330,8 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   /// Servers of the current episode that already failed on their own.
   final _failedServers = <String>{};
+  int _reconnections = 0;
+  Timer? _reconnectTimer;
   int? _manualSeekSettledAfterEngineEvent;
   DateTime? _manualSeekEofQuarantineUntil;
   int? _manualSeekRejectedBackendEofEpoch;
@@ -694,6 +696,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     });
     ref.onDispose(() {
       _startupFrameTimer?.cancel();
+      _reconnectTimer?.cancel();
       // Do not mutate another provider while Riverpod is tearing this one down.
       scheduleMicrotask(() => activity.setActive(false));
       _streamRecoveryEpoch++;
@@ -774,6 +777,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     final loadEpoch = ++_streamRecoveryEpoch;
     _streamRecovery = null;
     _failedServers.clear();
+    _reconnections = 0;
+    _reconnectTimer?.cancel();
     _automaticStreamRefreshUsed = false;
     _offlineKickUsed = false;
     _offlineReopenUsed = false;
@@ -905,6 +910,7 @@ class PlaybackController extends Notifier<PlaybackState> {
 
   Future<void> stop() async {
     _startupFrameTimer?.cancel();
+    _reconnectTimer?.cancel();
     _streamRecoveryEpoch++;
     _streamRecovery = null;
     final int activityEpoch = _playbackActivityEpoch;
@@ -1602,6 +1608,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     if (item == null) return;
     // A choice made by hand gets a full new round of attempts.
     _failedServers.clear();
+    _reconnections = 0;
+    _reconnectTimer?.cancel();
     _automaticStreamRefreshUsed = false;
     await _open(
       item: item,
