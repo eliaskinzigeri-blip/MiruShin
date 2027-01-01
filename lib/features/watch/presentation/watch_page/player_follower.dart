@@ -149,6 +149,7 @@ Future<_PreparedOnlineAdvance?> _prepareAdvance(
   LegacyJsEpisode? target =
       forcedNext ?? (episodes == null ? null : find(episodes));
   LegacyJsEpisode? refresh;
+  SeasonStep? season;
   for (int attempt = 1; attempt <= attempts && current(); attempt++) {
     try {
       if (target == null) {
@@ -167,6 +168,14 @@ Future<_PreparedOnlineAdvance?> _prepareAdvance(
         target = refresh == null
             ? find(episodes)
             : refreshedLegacyJsEpisode(refresh, episodes);
+        if (target == null && href == null && refresh == null) {
+          season = await snapshot.nextSeason?.call(snapshot.source);
+          if (!current()) return null;
+          if (season != null) {
+            episodes = season.episodes;
+            target = episodes.first;
+          }
+        }
         if (target == null) {
           if (href == null && refresh == null) onLast?.call();
           return null;
@@ -177,7 +186,7 @@ Future<_PreparedOnlineAdvance?> _prepareAdvance(
       onTarget?.call(rawNext);
       final metadata = await _metadataForAutoNext(
         container,
-        snapshot.item,
+        season?.item ?? snapshot.item,
         rawNext,
       );
       if (!current()) return null;
@@ -199,6 +208,7 @@ Future<_PreparedOnlineAdvance?> _prepareAdvance(
         episodes: List<LegacyJsEpisode>.unmodifiable(episodes ?? [rawNext]),
         nextEpisode: next,
         bundle: preferred.bundle,
+        season: season,
       );
     } on Object catch (error) {
       if (!current()) return null;
@@ -332,16 +342,22 @@ class _PlayerFollower {
     required this.voiceoverId,
     required this.voiceoverLabel,
     required this.onEpisode,
+    required this.nextSeason,
+    required this.seasonsOf,
   });
 
+  final Future<SeasonStep?> Function(LegacyJsSearchResult source) nextSeason;
+  final List<Season> Function(List<LegacyJsEpisode> episodes) seasonsOf;
+
   final ProviderContainer container;
-  final LegacyJsSearchResult source;
-  final MediaItem item;
-  final List<Season> seasons;
+  LegacyJsSearchResult source;
+  MediaItem item;
+  List<Season> seasons;
   final void Function(
     LegacyJsEpisode previous,
     LegacyJsEpisode episode,
     int? season,
+    SeasonStep? step,
   )
   onEpisode;
   WatchSession session;
@@ -361,6 +377,7 @@ class _PlayerFollower {
     playbackGeneration: playbackGeneration,
     startPolicy: PlaybackStartPolicy.forceBeginning,
     startInFullscreen: false,
+    nextSeason: nextSeason,
   );
 
   AppliedStreamSelection _prefer(NormalizedStreamBundle bundle) =>
@@ -424,6 +441,15 @@ class _PlayerFollower {
     }
 
     final LegacyJsEpisode previous = episode;
+    if (next.season case final SeasonStep step) {
+      source = step.source;
+      item = step.item;
+      seasons = seasonsOf(step.episodes);
+      session = session.copyWith(
+        source: step.source,
+        seasonNumber: step.seasonNumber,
+      );
+    }
     final AppliedStreamSelection applied = _prefer(next.bundle);
     final int? season =
         _usesSourceSeasonFlow(item) && next.nextEpisode.season > 0
@@ -442,7 +468,7 @@ class _PlayerFollower {
         bundle: applied.bundle,
         quality: applied.initialQualityLabel,
       );
-      onEpisode(previous, episode, season);
+      onEpisode(previous, episode, season, next.season);
     }
     return host.open(
       PlayerRouteArgs(

@@ -1,13 +1,13 @@
+import 'dart:convert';
 import 'dart:math' as math;
+
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../shared/models/media_item.dart';
 import '../addons/domain/legacy_js_models.dart';
 import '../addons/domain/legacy_js_parsers.dart';
 import '../media_details/domain/watch_order.dart';
 import 'source_title.dart';
-
-/// Number given by the addon to films, specials and other extras.
-const int firstExtraSeason = 101;
 
 /// One work in the source list, with the seasons found behind it.
 class SeriesResult extends LegacyJsSearchResult {
@@ -27,8 +27,22 @@ class SeriesResult extends LegacyJsSearchResult {
         raw: work.raw,
       );
 
-  /// Real seasons first, then extras, in the order of the addon.
   final List<LegacyJsSearchResult> seasons;
+
+  Map<dynamic, dynamic> get _work => seasons.first.raw['series'] as Map;
+
+  /// A film, as opposed to a series or a special version.
+  bool get isFilm => _work['kind'] == 'film';
+
+  /// The regular seasons, as opposed to films, specials and recut versions.
+  bool get isMain => _work['kind'] == null || _work['kind'] == 'main';
+
+  /// Name of the film or version alone, without the name of the series.
+  String get ownName => '${_work['name'] ?? ''}'.trim();
+  String get parent => '${_work['parent'] ?? title}'.trim();
+
+  LegacyJsSearchResult? after(LegacyJsSearchResult season) =>
+      seasons.where((next) => seasonOf(next) > seasonOf(season)).firstOrNull;
 }
 
 int seasonOf(LegacyJsSearchResult result) => switch (result.raw['season']) {
@@ -72,8 +86,57 @@ List<String> _namesOf(MediaItem item) => <String>[
   ...item.aliases,
 ].where((String name) => name.trim().isNotEmpty).toList(growable: false);
 
-/// The one season whose name or alias is a title of [item], if it is certain.
-LegacyJsSearchResult? seasonMatching(MediaItem item, SeriesResult series) {
+final RegExp _sequelMarker = RegExp(
+  r'\b(season|saison|part|cour|arc)\b|\b(2nd|3rd|[4-9]th|1\dth)\b|'
+  r'\b(ii|iii|iv|v|vi)$|(^|\s)[2-9]$|-hen\b',
+  caseSensitive: false,
+);
+
+/// Whether AniList names this entry as a later season of the same anime.
+/// Naruto Shippuden follows Naruto but is another work.
+bool isLaterSeason(MediaItem item) => <String>[
+  item.title,
+  item.originalTitle,
+].any((String name) => _sequelMarker.hasMatch(name.trim()));
+
+List<MediaItem> _serial(WatchOrder? order) => <MediaItem>[
+  for (final WatchOrderEntry entry in order?.entries ?? const [])
+    if (entry.isMainline &&
+        const <String>{
+          'TV',
+          'TV_SHORT',
+          'ONA',
+        }.contains(entry.media.format.toUpperCase().replaceAll(' ', '_')))
+      entry.media.item,
+];
+
+/// The AniList entries that make one anime with [item], oldest first.
+/// Only [item] when the franchise is unknown or [item] is a film or a special.
+List<MediaItem> animeEntries(MediaItem item, WatchOrder? order) {
+  final List<MediaItem> serial = _serial(order);
+  final int index = serial.indexWhere((entry) => entry.id == item.id);
+  if (index < 0) return <MediaItem>[item];
+  int start = index;
+  while (start > 0 && isLaterSeason(serial[start])) {
+    start--;
+  }
+  int end = index + 1;
+  while (end < serial.length && isLaterSeason(serial[end])) {
+    end++;
+  }
+  return serial.sublist(start, end);
+}
+
+bool isExtraEntry(MediaItem item) =>
+    item.type == MediaType.movie ||
+    const <String>{
+      'MOVIE',
+      'OVA',
+      'SPECIAL',
+      'MUSIC',
+    }.contains((item.externalIds['anilist_format'] ?? '').toUpperCase());
+
+LegacyJsSearchResult? _named(MediaItem item, SeriesResult series) {
   final List<LegacyJsSearchResult> matches = series.seasons
       .where(
         (season) => sourceTitleNames(season).any(
@@ -86,98 +149,150 @@ LegacyJsSearchResult? seasonMatching(MediaItem item, SeriesResult series) {
   return matches.length == 1 ? matches.single : null;
 }
 
-/// Where a season chosen on the page of a title has to be played, so that
-/// progress never lands on another season of the trackers.
-sealed class SeasonTarget {
-  const SeasonTarget();
-}
-
-/// The season belongs to this page.
-class StayHere extends SeasonTarget {
-  const StayHere();
-}
-
-/// AniList keeps this season under its own entry.
-class OtherEntry extends SeasonTarget {
-  const OtherEntry(this.item);
-  final MediaItem item;
-}
-
-/// No entry is certain: keep the progress on this device.
-class LocalTitle extends SeasonTarget {
-  const LocalTitle();
-}
-
-/// [absolute] tells whether the episodes of [picked] continue the numbering of
-/// the whole show, as the sagas of One Piece do.
-SeasonTarget seasonTarget({
+/// The AniList entry of each season of [series], by href. A season without a
+/// certain entry is absent: its progress must not be sent to another one.
+/// [absolute] holds the seasons numbered after the whole show (One Piece).
+Map<String, MediaItem> seasonEntries({
   required MediaItem item,
   required SeriesResult series,
-  required LegacyJsSearchResult picked,
   required WatchOrder? order,
-  required bool absolute,
+  Set<String> absolute = const <String>{},
 }) {
-  final List<MediaItem> mainline = <MediaItem>[
-    for (final WatchOrderEntry entry in order?.entries ?? const [])
-      if (entry.isMainline &&
-          const <String>{
-            'TV',
-            'TV_SHORT',
-            'ONA',
-          }.contains(entry.media.format.toUpperCase().replaceAll(' ', '_')))
-        entry.media.item,
-  ];
-  final int season = seasonOf(picked);
-  final bool extra = season >= firstExtraSeason;
-  final String format = (item.externalIds['anilist_format'] ?? '')
-      .toUpperCase();
-  final bool pageIsExtra =
-      item.type == MediaType.movie ||
-      const <String>{'MOVIE', 'OVA', 'SPECIAL'}.contains(format);
-  if (extra) {
-    return pageIsExtra ? const StayHere() : const LocalTitle();
+  if (!series.isMain || isExtraEntry(item)) {
+    return <String, MediaItem>{
+      if (series.seasons.length == 1) series.seasons.single.href: item,
+    };
   }
-
-  final int realSeasons = series.seasons
-      .where((s) => seasonOf(s) < firstExtraSeason)
-      .length;
-  final bool aligned = mainline.length == realSeasons;
-  final int position = mainline.indexWhere((entry) => entry.id == item.id);
-  final LegacyJsSearchResult? own = seasonMatching(item, series);
-  final int? ownSeason = own != null
-      ? seasonOf(own)
-      : pageIsExtra
-      ? null
-      : aligned && position >= 0
-      ? position + 1
-      : mainline.length <= 1 || position == 0
-      ? 1
-      : null;
-  if (season == ownSeason) return const StayHere();
-
-  final List<MediaItem> named = mainline
-      .where(
-        (entry) =>
-            entry.id != item.id &&
-            identical(seasonMatching(entry, series), picked),
-      )
-      .toList(growable: false);
-  if (named.length == 1) return OtherEntry(named.single);
-  if (named.isEmpty && aligned && season <= mainline.length) {
-    final MediaItem entry = mainline[season - 1];
-    if (entry.id != item.id) return OtherEntry(entry);
+  final List<MediaItem> serial = _serial(order);
+  final List<MediaItem> own = animeEntries(item, order);
+  final List<MediaItem> aligned = own.length == series.seasons.length
+      ? own
+      : serial.length == series.seasons.length
+      ? serial
+      : const <MediaItem>[];
+  final Map<String, MediaItem> entries = <String, MediaItem>{};
+  for (final MediaItem entry in <MediaItem>{...own, ...serial}) {
+    final LegacyJsSearchResult? season = _named(entry, series);
+    if (season != null) entries.putIfAbsent(season.href, () => entry);
   }
-  return absolute && !pageIsExtra && mainline.length <= 1
-      ? const StayHere()
-      : const LocalTitle();
+  for (final (int index, MediaItem entry) in aligned.indexed) {
+    final String href = series.seasons[index].href;
+    if (entries.values.any((known) => known.id == entry.id)) continue;
+    entries.putIfAbsent(href, () => entry);
+  }
+  final LegacyJsSearchResult first = series.seasons.first;
+  if (order != null && own.first.id == serial.firstOrNull?.id) {
+    entries.putIfAbsent(first.href, () => own.first);
+  }
+  final MediaItem? whole = own.length == 1 ? entries[first.href] : null;
+  if (whole != null) {
+    for (final String href in absolute) {
+      entries.putIfAbsent(href, () => whole);
+    }
+  }
+  return entries;
 }
 
-typedef SeasonPick = ({SeriesResult series, LegacyJsSearchResult season});
+String _plain(String text) => text
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+    .trim();
 
-/// A season chosen on another page, consumed once by the watch page it opens.
-final Map<String, SeasonPick> _pendingPicks = <String, SeasonPick>{};
+/// The work of the addon that [item] stands for, or null when unsure.
+SeriesResult? workFor(
+  MediaItem item,
+  List<LegacyJsSearchResult> results,
+  WatchOrder? order,
+) {
+  final List<SeriesResult> works = results.whereType<SeriesResult>().toList();
+  if (!isExtraEntry(item)) {
+    final List<SeriesResult> main = works
+        .where((work) => work.isMain && work.score >= 0.6)
+        .toList(growable: false);
+    return main.firstOrNull;
+  }
+  final List<SeriesResult> films = works
+      .where((work) => !work.isMain)
+      .toList(growable: false);
+  final List<String> names = _namesOf(item).map(_plain).toList();
+  const Set<String> common = <String>{
+    'film', 'films', 'movie', 'the', 'le', 'la', 'les', 'un', 'une', //
+    'of', 'de', 'du', 'des', 'et', 'and', 'l', 'd', 's', 'a',
+  };
+  int best = 0;
+  SeriesResult? found;
+  bool tied = false;
+  for (final SeriesResult film in films) {
+    // "RED" must be a word of "One Piece Film: Red".
+    final Set<String> series = _plain(film.parent).split(' ').toSet();
+    final Set<String> words = _plain(film.ownName)
+        .split(' ')
+        .where((w) => !common.contains(w) && !series.contains(w))
+        .toSet();
+    if (words.isEmpty ||
+        !names.any((name) => name.split(' ').toSet().containsAll(words))) {
+      continue;
+    }
+    if (words.length == best) tied = true;
+    if (words.length > best) {
+      best = words.length;
+      found = film;
+      tied = false;
+    }
+  }
+  if (found != null && !tied) return found;
+  if (films.isEmpty) {
+    return works.length == 1 && works.single.seasons.length == 1
+        ? works.single
+        : null;
+  }
+  // One film on each side: the titles may only differ by their language.
+  final int movies = <String>{
+    for (final WatchOrderEntry entry in order?.entries ?? const [])
+      if (entry.media.format.toUpperCase() == 'MOVIE') entry.media.item.id,
+  }.length;
+  final List<SeriesResult> real = films.where((f) => f.isFilm).toList();
+  final bool movie =
+      item.type == MediaType.movie ||
+      item.externalIds['anilist_format']?.toUpperCase() == 'MOVIE';
+  return movie && movies <= 1 && real.length == 1 ? real.single : null;
+}
 
-void rememberSeasonPick(String mediaId, SeasonPick pick) =>
-    _pendingPicks[mediaId] = pick;
+/// The season that follows, ready to play.
+typedef SeasonStep = ({
+  LegacyJsSearchResult source,
+  MediaItem item,
+  int seasonNumber,
+  List<LegacyJsEpisode> episodes,
+});
 
-SeasonPick? takeSeasonPick(String mediaId) => _pendingPicks.remove(mediaId);
+/// Pages opened from a season button: open exactly this entry, not the season
+/// watched last.
+final Set<String> _exactSeasons = <String>{};
+
+void openExactSeason(String mediaId) => _exactSeasons.add(mediaId);
+bool takeExactSeason(String mediaId) => _exactSeasons.remove(mediaId);
+
+/// Remembers the season watched last, so that the page of the anime goes on
+/// with it.
+abstract final class LastSeason {
+  static String _key(String rootId) => 'perso.lastSeason.$rootId';
+
+  static Future<MediaItem?> of(String rootId) async {
+    try {
+      final String? saved = (await SharedPreferences.getInstance()).getString(
+        _key(rootId),
+      );
+      return saved == null
+          ? null
+          : MediaItem.fromJson(jsonDecode(saved) as Map<String, dynamic>);
+    } on Object {
+      return null;
+    }
+  }
+
+  static Future<void> save(String rootId, MediaItem item) async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key(rootId), jsonEncode(item.toJson()));
+  }
+}

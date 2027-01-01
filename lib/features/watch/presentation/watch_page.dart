@@ -163,8 +163,11 @@ class _OnlineAdvanceSnapshot {
     required this.playbackGeneration,
     required this.startPolicy,
     required this.startInFullscreen,
+    this.nextSeason,
   });
 
+  /// Looked up after the last episode of [source].
+  final Future<SeasonStep?> Function(LegacyJsSearchResult source)? nextSeason;
   final LegacyJsSearchResult source;
   final LegacyJsEpisode current;
   final int currentSeason;
@@ -186,7 +189,11 @@ class _PreparedOnlineAdvance {
     required this.episodes,
     required this.nextEpisode,
     required this.bundle,
+    this.season,
   });
+
+  /// Set when the next episode opens another season.
+  final SeasonStep? season;
 
   final List<LegacyJsEpisode> episodes;
   final LegacyJsEpisode nextEpisode;
@@ -270,6 +277,10 @@ class _WatchPageState extends ConsumerState<WatchPage> {
     }
     _session = null;
     _series = null;
+    _entry = null;
+    _seasonItems = const <String, MediaItem>{};
+    _rootId = null;
+    _openingSource = false;
     _networkSource = null;
     _resumePending = false;
     _resumeSearching = false;
@@ -309,20 +320,19 @@ class _WatchPageState extends ConsumerState<WatchPage> {
     unawaited(_offerResume(item));
   }
 
-  Future<void> _offerResume(MediaItem item) async {
+  Future<void> _offerResume(MediaItem opened) async {
+    MediaItem item = opened;
     final int revision = ++_resumeRevision;
     _resumePending = true;
-    final SeasonPick? pick = takeSeasonPick(item.id);
-    if (pick != null) {
-      // Called while building: start after this frame.
-      await Future<void>.delayed(Duration.zero);
+    if (_opensAnime(item) && !takeExactSeason(item.id) && !widget.resume) {
+      final MediaItem? last = await LastSeason.of(item.id);
       if (!mounted || _resumeRevision != revision) return;
-      setState(() {
-        _resumePending = false;
-        _series = pick.series;
-      });
-      _pickSource(pick.season);
-      return;
+      if (last != null &&
+          last.id != item.id &&
+          ref.read(metadataContentPolicyProvider).allowsSources(last)) {
+        setState(() => _useEntry(last, 1));
+        item = last;
+      }
     }
     ResumeOffer? offer;
     try {
@@ -380,8 +390,16 @@ class _WatchPageState extends ConsumerState<WatchPage> {
       await _continueWith(offer);
     } else if (!accepted && isSourceTitleId(item.id)) {
       await _openSourceTitle(item, revision);
+    } else if (!accepted && _opensAnime(item)) {
+      await _openAnime(item, revision);
     }
   }
+
+  bool _opensAnime(MediaItem item) =>
+      PersoBuild.groupSeasons &&
+      item.type == MediaType.anime &&
+      !isSourceTitleId(item.id) &&
+      !_usesSourceSeasonFlow(item);
 
   /// The addon that lists the title is its only source: open it directly, on
   /// the season tapped on the title page.
@@ -419,79 +437,284 @@ class _WatchPageState extends ConsumerState<WatchPage> {
         wholeSeries(result is SeriesResult ? result.seasons.first : result),
       );
     } else if (result is SeriesResult) {
-      unawaited(_chooseSeason(result));
+      unawaited(_openSeries(result, choose: true));
     } else {
       _series = null;
       _pickSource(result);
     }
   }
 
+  /// The AniList entry of the season on screen, when it is not the one this
+  /// page was opened with. Trackers keep one entry per season.
+  MediaItem? _entry;
+  String get _itemId => _entry?.id ?? widget.id;
+
   /// The work whose seasons are offered on this page.
   SeriesResult? _series;
+  Map<String, MediaItem> _seasonItems = const <String, MediaItem>{};
+  String? _rootId;
+  bool _openingSource = false;
 
-  Future<void> _chooseSeason(SeriesResult series) async {
-    final MediaItem? item = _lastItem;
-    if (item == null) return;
-    LegacyJsSearchResult? picked = series.seasons.length == 1
-        ? series.seasons.single
-        : null;
-    picked ??= await showSeasonSheet(
-      context,
-      series: series,
-      current: _session?.source?.href ?? seasonMatching(item, series)?.href,
-    );
-    if (picked == null || !mounted || _lastItem?.id != item.id) return;
-    final SeasonTarget target = await _seasonTarget(item, series, picked);
-    if (!mounted || _lastItem?.id != item.id) return;
-    switch (target) {
-      case StayHere():
-        _series = series;
-        _pickSource(picked);
-      case OtherEntry(item: final MediaItem entry):
-        rememberSeasonPick(entry.id, (series: series, season: picked));
-        context.pushReplacement(AppRoutes.watchPath(entry.id), extra: entry);
-      case LocalTitle():
-        final String id = sourceTitleId(series.title, reading: false);
-        rememberSourceSeason(id, seasonOf(picked));
-        context.pushReplacement(AppRoutes.watchPath(id));
+  Future<WatchOrder?> _franchise(MediaItem item) async {
+    final int? malId = int.tryParse(item.externalIds['mal'] ?? '');
+    if (malId == null || malId <= 0) return null;
+    // Keeps the provider alive during the request.
+    final kept = _container.listen(watchOrderProvider(malId), (_, _) {});
+    try {
+      return await _container
+          .read(watchOrderProvider(malId).future)
+          .timeout(const Duration(seconds: 4));
+    } on Object {
+      return null; // Only certain matches are used then.
+    } finally {
+      kept.close();
     }
   }
 
-  Future<SeasonTarget> _seasonTarget(
-    MediaItem item,
-    SeriesResult series,
-    LegacyJsSearchResult picked,
-  ) async {
-    WatchOrder? order;
-    final int? malId = int.tryParse(item.externalIds['mal'] ?? '');
-    if (malId != null && malId > 0) {
-      try {
-        order = await ref
-            .read(watchOrderProvider(malId).future)
-            .timeout(const Duration(seconds: 4));
-      } on Object {
-        // Without the franchise only certain matches are used.
+  /// Finds the anime in the addons and opens it without showing the search.
+  Future<void> _openAnime(MediaItem item, int revision) async {
+    setState(() => _openingSource = true);
+    bool current() =>
+        mounted &&
+        _resumeRevision == revision &&
+        _lastItem?.id == item.id &&
+        _session?.source == null &&
+        _networkSource == null;
+    SeriesResult? series;
+    try {
+      final Future<WatchOrder?> order = _franchise(item);
+      final access = await ref.read(legacyAddonAccessProvider.future);
+      await ref.read(legacyJsAddonsProvider.notifier).ensureLoaded();
+      if (!current()) return;
+      for (final addon in ref.read(legacyJsAddonsProvider).enabledOrdered) {
+        if (!access.allows(addon.id) ||
+            !legacyVideoTypes(addon.manifest).contains(item.type.name)) {
+          continue;
+        }
+        final provider = legacyJsSourceSearchProvider(
+          LegacyJsSourceSearchRequest(
+            media: item,
+            languageCodes: ref.read(legacyJsSourceLanguagesProvider),
+            addonId: addon.id,
+          ),
+        );
+        final kept = _container.listen(provider, (_, _) {});
+        try {
+          final bundle = await _container
+              .read(provider.future)
+              .timeout(const Duration(seconds: 20));
+          series = workFor(item, groupSeries(bundle.results), await order);
+        } on Object catch (error) {
+          debugPrint('[Perso] ${addon.manifest.sourceName}: $error');
+        } finally {
+          kept.close();
+        }
+        if (!current()) return;
+        if (series != null) break;
+      }
+      if (series != null) await _openSeries(series);
+    } finally {
+      if (mounted && _resumeRevision == revision) {
+        setState(() => _openingSource = false);
       }
     }
-    if (!mounted) return const LocalTitle();
-    bool absolute = false;
-    if (seasonOf(picked) > 1 && seasonOf(picked) < firstExtraSeason) {
+  }
+
+  /// Loads what links the seasons to their AniList entries.
+  Future<void> _linkSeries(MediaItem item, SeriesResult series) async {
+    final WatchOrder? order = await _franchise(item);
+    if (!mounted) return;
+    Map<String, MediaItem> entries = seasonEntries(
+      item: item,
+      series: series,
+      order: order,
+    );
+    // Sagas numbered after the whole show stay on its single entry.
+    final Iterable<LegacyJsSearchResult> open = series.seasons.where(
+      (season) => !entries.containsKey(season.href),
+    );
+    if (series.isMain && open.isNotEmpty) {
+      bool absolute = false;
       try {
         final List<LegacyJsEpisode> episodes = await _loadSourceEpisodes(
-          LegacyJsSourceRequest(addonId: picked.addonId, result: picked),
+          LegacyJsSourceRequest(
+            addonId: open.first.addonId,
+            result: open.first,
+          ),
         );
         absolute = episodes.isNotEmpty && episodes.first.number > 1;
       } on Object {
-        // The episode list reports the failure if it persists.
+        // Without the numbers, progress stays on this device.
+      }
+      if (!mounted) return;
+      if (absolute) {
+        entries = seasonEntries(
+          item: item,
+          series: series,
+          order: order,
+          absolute: open.map((season) => season.href).toSet(),
+        );
       }
     }
-    return seasonTarget(
-      item: item,
-      series: series,
-      picked: picked,
-      order: order,
-      absolute: absolute,
+    _rootId = animeEntries(item, order).first.id;
+    _series = series;
+    _seasonItems = entries;
+  }
+
+  /// The entry that receives the progress of [season].
+  MediaItem _itemOf(SeriesResult series, LegacyJsSearchResult season) =>
+      _seasonItems[season.href] ??
+      sourceTitleItem(
+        wholeSeries(season),
+        reading: false,
+        rating: sourceTitleRating(
+          season,
+          _container
+              .read(legacyJsAddonsProvider)
+              .byId(season.addonId)
+              ?.manifest,
+        ),
+      );
+
+  Future<void> _openSeries(SeriesResult series, {bool choose = false}) async {
+    final MediaItem? item = _lastItem;
+    if (item == null) return;
+    await _linkSeries(item, series);
+    if (!mounted || _lastItem?.id != item.id) return;
+    final LegacyJsSearchResult? own = series.seasons
+        .where((season) => _seasonItems[season.href]?.id == item.id)
+        .firstOrNull;
+    if (!choose && own != null) {
+      _showSeason(own);
+    } else {
+      await _chooseSeason(series);
+    }
+  }
+
+  Future<void> _chooseSeason(SeriesResult series) async {
+    final LegacyJsSearchResult? picked = series.seasons.length == 1
+        ? series.seasons.single
+        : await showSeasonSheet(
+            context,
+            series: series,
+            current: _session?.source?.href,
+          );
+    if (picked != null && mounted && identical(_series, series)) {
+      _showSeason(picked);
+    }
+  }
+
+  void _showSeason(LegacyJsSearchResult season) {
+    _useEntry(_itemOf(_series!, season), seasonOf(season));
+    _pickSource(season);
+    if (_usesSourceSeasonFlow(_lastItem)) {
+      // One season only: its episodes are shown at once.
+      setState(() {
+        _visibleTab = 1;
+        _session = _session!.copyWith(
+          step: WatchStep.pickEpisode,
+          seasonPicked: true,
+        );
+      });
+    }
+  }
+
+  /// Everything kept per title (progress, trackers, episode names) follows the
+  /// entry of the season, while the page stays the same.
+  void _useEntry(MediaItem item, int season) {
+    if (item.id != _lastItem?.id) {
+      _entry = item.id == widget.id ? null : item;
+      _lastItem = item;
+      _resetStreamPreferencesScope();
+    }
+    _session = _session!.copyWith(
+      seasonNumber: isSourceTitleId(item.id) ? season : 1,
     );
+  }
+
+  /// A server liked in one season is kept for the next one.
+  void _resetStreamPreferencesScope() {
+    final MediaItem item = _lastItem!;
+    _streamPreferenceScope = '${item.type.name}:${item.id.trim()}';
+    _streamPreferenceLoad = null;
+  }
+
+  /// What follows the last episode of [source].
+  Future<SeasonStep?> _nextSeason(LegacyJsSearchResult source) async {
+    final SeriesResult? series = _series;
+    final LegacyJsSearchResult? next = series?.after(source);
+    if (next == null) return null;
+    final LegacyJsInstalledAddon? addon = _container
+        .read(legacyJsAddonsProvider)
+        .byId(next.addonId);
+    if (addon == null || !addon.enabled) return null;
+    final List<LegacyJsEpisode> episodes = await _container
+        .read(legacyJsRuntimeProvider)
+        .extractEpisodes(addon: addon, result: next);
+    if (episodes.isEmpty) return null;
+    final MediaItem item = _itemOf(series!, next);
+    return (
+      source: next,
+      item: item,
+      seasonNumber: isSourceTitleId(item.id) ? seasonOf(next) : 1,
+      episodes: episodes,
+    );
+  }
+
+  void _enterSeason(SeasonStep step) {
+    _useEntry(step.item, seasonOf(step.source));
+    _sourceEpisodes = step.episodes;
+    _sourceEpisodesFuture = Future<List<LegacyJsEpisode>>.value(step.episodes);
+    _continueEpisode = null;
+    _continueEpisodeMeta = null;
+    _continueTmdbEpisodeMeta = null;
+    _continueDisplayNum = 0;
+    _session = _session!.copyWith(
+      source: step.source,
+      seasonNumber: step.seasonNumber,
+    );
+  }
+
+  /// After a resumed episode the other seasons are not known yet.
+  Future<void> _findSeriesOfSource() async {
+    final LegacyJsSearchResult? source = _session?.source;
+    final MediaItem? item = _lastItem;
+    if (!PersoBuild.groupSeasons ||
+        source == null ||
+        item == null ||
+        _series != null ||
+        source.raw['series'] is! Map) {
+      return;
+    }
+    final Object? parent = (source.raw['series'] as Map)['parent'];
+    final provider = sourceTitleSearchProvider((
+      query: parent is String && parent.isNotEmpty
+          ? parent
+          : wholeSeries(source).title,
+      reading: false,
+    ));
+    final kept = _container.listen(provider, (_, _) {});
+    try {
+      final results = await _container.read(provider.future);
+      if (!mounted || !identical(_session?.source, source)) return;
+      final SeriesResult? series = groupSeries(results)
+          .whereType<SeriesResult>()
+          .where((work) => work.seasons.any((s) => s.href == source.href))
+          .firstOrNull;
+      if (series == null) return;
+      await _linkSeries(item, series);
+      if (!mounted) return;
+      _seasonItems = <String, MediaItem>{
+        ..._seasonItems,
+        // This season is being watched under this entry.
+        source.href: item,
+      };
+      setState(() {});
+    } on Object catch (error) {
+      debugPrint('[Perso] seasons: $error');
+    } finally {
+      kept.close();
+    }
   }
 
   /// Takes the same steps as a user would. Whatever no longer works leaves the
@@ -599,6 +822,14 @@ class _WatchPageState extends ConsumerState<WatchPage> {
       bundle: bundle,
       quality: qualityLabel,
     );
+    if (PersoBuild.groupSeasons && !isSourceTitleId(widget.id)) {
+      final String? root = _rootId;
+      if (root != null) {
+        LastSeason.save(root, item).ignore();
+      }
+      if (root != widget.id) LastSeason.save(widget.id, item).ignore();
+      if (_series == null) unawaited(_findSeriesOfSource());
+    }
   }
 
   void _resetStreamPreferences() {
@@ -1372,7 +1603,9 @@ class _WatchPageState extends ConsumerState<WatchPage> {
         );
       }
       final WatchSession session = _session!;
-      final List<Season> seasons = _playerEpisodeSeasons();
+      LegacyJsSearchResult playing = session.source!;
+      final List<Season> seasons = _playerEpisodeSeasons(_sourceEpisodes);
+      final AppLocalizations l10n = context.l10n;
       final _PlayerFollower follower = _PlayerFollower(
         container: _container,
         source: session.source!,
@@ -1385,13 +1618,24 @@ class _WatchPageState extends ConsumerState<WatchPage> {
         preference: _streamPreference,
         voiceoverId: _preferredVoiceOverId,
         voiceoverLabel: _preferredVoiceOverLabel,
-        onEpisode: (previous, episode, season) {
+        nextSeason: _nextSeason,
+        seasonsOf: (episodes) => _playerSeasons(l10n, episodes),
+        onEpisode: (previous, episode, season, step) {
+          final String? root = _rootId;
+          if (step != null && root != null) {
+            // Also when the small player has outlived this page.
+            LastSeason.save(root, step.item).ignore();
+          }
           if (!mounted ||
-              !identical(_session?.source, session.source) ||
+              !identical(_session?.source, playing) ||
               _session?.episode?.href != previous.href) {
             return;
           }
           setState(() {
+            if (step != null) {
+              playing = step.source;
+              _enterSeason(step);
+            }
             _session = _session?.copyWith(
               step: WatchStep.streamReady,
               episode: episode,
@@ -1587,6 +1831,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
       playbackGeneration: playbackGeneration,
       startPolicy: startPolicy,
       startInFullscreen: _nextEpisodeInFullscreen,
+      nextSeason: _nextSeason,
     );
   }
 
@@ -1702,11 +1947,12 @@ class _WatchPageState extends ConsumerState<WatchPage> {
     _pendingAdvanceTarget = next;
     _sourceEpisodes = prepared.episodes;
     setState(() {
+      if (prepared.season case final SeasonStep step) _enterSeason(step);
       _onlineNextResolutionUi.markStreamReady(hasPlayableStream: true);
       _session = _session?.copyWith(
         step: WatchStep.streamReady,
         episode: next,
-        seasonNumber: _usesSourceSeasonFlow(snapshot.item) && next.season > 0
+        seasonNumber: _usesSourceSeasonFlow(_lastItem) && next.season > 0
             ? next.season
             : null,
         isResolving: false,
@@ -1724,9 +1970,13 @@ class _WatchPageState extends ConsumerState<WatchPage> {
   /// Builds the season-grouped episode list handed to the player so its
   /// in-player Episodes sheet mirrors the addon's episode picker. Episode ids
   /// carry the addon href so a tapped episode can be resolved and played.
-  List<Season> _playerEpisodeSeasons() {
-    final List<LegacyJsEpisode> episodes =
-        _sourceEpisodes ?? const <LegacyJsEpisode>[];
+  List<Season> _playerEpisodeSeasons(List<LegacyJsEpisode>? episodes) =>
+      _playerSeasons(context.l10n, episodes ?? const <LegacyJsEpisode>[]);
+
+  static List<Season> _playerSeasons(
+    AppLocalizations l10n,
+    List<LegacyJsEpisode> episodes,
+  ) {
     if (episodes.isEmpty) return const <Season>[];
     final List<LegacyJsSeasonGroup> groups = groupLegacyJsEpisodesIntoSeasons(
       episodes,
@@ -1737,18 +1987,18 @@ class _WatchPageState extends ConsumerState<WatchPage> {
         Season(
           number: group.season,
           title: multiSeason
-              ? context.tf('Season {number}', <String, Object?>{
+              ? l10n.tf('Season {number}', <String, Object?>{
                   'number': group.season,
                 })
-              : context.t('Episodes'),
+              : l10n.t('Episodes'),
           episodes: <Episode>[
             for (final LegacyJsEpisode episode in group.episodes)
               Episode(
                 id: episode.href,
                 number: episode.number.round(),
                 title: episode.title.trim().isNotEmpty
-                    ? context.l10n.numbered(episode.title)
-                    : context.tf('Episode {number}', <String, Object?>{
+                    ? l10n.numbered(episode.title)
+                    : l10n.tf('Episode {number}', <String, Object?>{
                         'number': episode.displayNumber,
                       }),
                 thumbnailUrl: episode.image,
@@ -1943,7 +2193,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
   @override
   Widget build(BuildContext context) {
     final AsyncValue<MediaItem?> asyncDetails = ref.watch(
-      mediaDetailsProvider(widget.id),
+      mediaDetailsProvider(_itemId),
     );
     final MediaItem? primaryDetails = asyncDetails.maybeWhen(
       data: (MediaItem? item) => item,
@@ -1953,12 +2203,12 @@ class _WatchPageState extends ConsumerState<WatchPage> {
     // When the stored ID is stale/wrong and returns 404, fall back to a title
     // search so we can resolve the correct TVDB ID and load season data.
     final policy = ref.watch(metadataContentPolicyProvider);
-    final initial = widget.initialItem;
+    final initial = _entry ?? widget.initialItem;
     // TMDB list responses lack regional certifications. The detail request
     // can reject a title that looked general in search or in a cached rail.
     final allowedInitial =
         initial != null &&
-            !widget.id.startsWith('tmdb:') &&
+            !_itemId.startsWith('tmdb:') &&
             policy.allowsSources(initial)
         ? initial
         : null;
@@ -2070,7 +2320,9 @@ class _WatchPageState extends ConsumerState<WatchPage> {
                   )
                 else ...<Widget>[
                   SourceMediaHeader(
-                    item: _heroDisplayItem(item, session),
+                    item: _series == null || !_series!.isMain
+                        ? _heroDisplayItem(item, session)
+                        : item.copyWith(title: _series!.title),
                     detailsItem: item,
                   ),
                   const SizedBox(height: AppSpacing.lg),
@@ -2100,7 +2352,10 @@ class _WatchPageState extends ConsumerState<WatchPage> {
                       ),
 
                     // Tab bar (Find Sources / Choose Episode)
-                    if (watchTabsRemainVisible(session.step)) ...<Widget>[
+                    if (watchTabsRemainVisible(session.step) &&
+                        !_openingSource &&
+                        !(_opensAnime(item) && _resumePending) &&
+                        !(_series != null && _visibleTab == 1)) ...<Widget>[
                       SourceSelectionTabs(
                         selectedTab: _visibleTab,
                         hasEpisodes:
@@ -2123,10 +2378,10 @@ class _WatchPageState extends ConsumerState<WatchPage> {
                         _visibleTab == 0)
                       KeyedSubtree(
                         key: _sourceKey,
-                        child: _resumePending
+                        child: _resumePending || _openingSource
                             ? SizedBox(
                                 height: 240,
-                                child: _resumeSearching
+                                child: _resumeSearching || _openingSource
                                     ? const Align(
                                         alignment: Alignment.topCenter,
                                         child: LinearProgressIndicator(),
@@ -2149,19 +2404,36 @@ class _WatchPageState extends ConsumerState<WatchPage> {
                     if (_visibleTab == 1 &&
                         _networkSource == null &&
                         _series != null &&
-                        _series!.seasons.length > 1 &&
                         session.source != null)
                       Padding(
                         padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-                        child: FilledButton.tonalIcon(
-                          key: const ValueKey<String>('watch-season-button'),
-                          onPressed: () => _chooseSeason(_series!),
-                          icon: const Icon(Icons.expand_more_rounded),
-                          label: Text(
-                            seasonNameOf(session.source!),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                        child: Row(
+                          children: <Widget>[
+                            if (_series!.seasons.length > 1)
+                              Flexible(
+                                child: FilledButton.tonalIcon(
+                                  key: const ValueKey<String>(
+                                    'watch-season-button',
+                                  ),
+                                  onPressed: () => _chooseSeason(_series!),
+                                  icon: const Icon(Icons.expand_more_rounded),
+                                  label: Text(
+                                    seasonNameOf(session.source!),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            // The way out when the anime found is not right.
+                            IconButton(
+                              tooltip: context.t('Find Sources'),
+                              onPressed: () => setState(() {
+                                _visibleTab = 0;
+                                _episodeDownloadMode = false;
+                              }),
+                              icon: const Icon(Icons.search_rounded),
+                            ),
+                          ],
                         ),
                       ),
 

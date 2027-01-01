@@ -16,6 +16,8 @@ import 'package:mirushin/features/library/application/local_library_provider.dar
 import 'package:mirushin/features/media_details/application/watch_order_provider.dart';
 import 'package:mirushin/features/media_details/domain/watch_order.dart';
 import 'package:mirushin/features/metadata/application/metadata_providers.dart';
+import 'package:mirushin/features/player/application/player_host.dart';
+import 'package:mirushin/features/player/domain/player_models.dart';
 import 'package:mirushin/features/source_titles/series_seasons.dart';
 import 'package:mirushin/features/watch/presentation/watch_page.dart';
 import 'package:mirushin/shared/models/library_item.dart';
@@ -28,6 +30,9 @@ LegacyJsSearchResult _season(
   String name, {
   double score = 0.82,
   List<String> aliases = const [],
+  String kind = 'main',
+  String own = '',
+  String parent = '',
 }) => LegacyJsSearchResult(
   addonId: 'vf',
   addonName: 'VF',
@@ -41,8 +46,24 @@ LegacyJsSearchResult _season(
     'season': season,
     'seasonName': name,
     'aliases': aliases,
-    'series': {'title': work, 'href': 'https://x.example/$work?series=1'},
+    'classification': 'teen',
+    'series': {
+      'title': work,
+      'kind': kind,
+      'name': own,
+      'parent': parent.isEmpty ? work : parent,
+      'href': 'https://x.example/$work?series=1',
+    },
   },
+);
+
+LegacyJsSearchResult _film(String parent, String name) => _season(
+  '$parent — $name',
+  1,
+  name,
+  kind: 'film',
+  own: name,
+  parent: parent,
 );
 
 MediaItem _entry(int id, String title, {String format = 'TV'}) => MediaItem(
@@ -85,18 +106,21 @@ WatchOrder _order(List<MediaItem> items) => WatchOrder(
 
 final _jjk = [
   _season('JJK', 1, 'Saison 1', score: 1, aliases: ['Jujutsu Kaisen']),
-  _season('JJK', 101, 'Film'),
   _season('JJK', 2, 'Saison 2', aliases: ['Jujutsu Kaisen 2nd Season']),
+  _film('JJK', 'Jujutsu Kaisen 0'),
 ];
 final _onePiece = [
-  _season('One Piece', 102, 'Kai'),
   _season('One Piece', 10, 'Saga 10'),
-  _season('One Piece', 1, 'Saga 1'),
+  _season('One Piece', 1, 'Saga 1', aliases: ['One Piece']),
   _season('One Piece', 2, 'Saga 2'),
+  _season('One Piece — Kai', 1, 'Saga 1', kind: 'extra', own: 'Kai'),
+  _film('One Piece', 'RED'),
+  _film('One Piece', 'Strong World'),
+  _film('One Piece', 'Z'),
 ];
 
-SeriesResult _series(List<LegacyJsSearchResult> seasons) =>
-    groupSeries(seasons).single as SeriesResult;
+SeriesResult _main(List<LegacyJsSearchResult> results) =>
+    groupSeries(results).whereType<SeriesResult>().firstWhere((w) => w.isMain);
 
 class _Addons extends LegacyJsAddonsController {
   @override
@@ -145,6 +169,24 @@ class _Runtime extends LegacyJsRuntime {
   }
 
   @override
+  Future<LegacyJsResolvedStreams> extractStreams({
+    required LegacyJsInstalledAddon addon,
+    required LegacyJsEpisode episode,
+    String? voiceover,
+    bool Function()? shouldCancel,
+  }) async => LegacyJsResolvedStreams(
+    addonId: addon.id,
+    episode: episode,
+    candidates: [
+      LegacyJsStreamCandidate(
+        title: 'VF',
+        url: 'https://cdn.example/${episode.title}.mp4',
+      ),
+    ],
+    raw: null,
+  );
+
+  @override
   Future<List<LegacyJsEpisode>> extractEpisodes({
     required LegacyJsInstalledAddon addon,
     required LegacyJsSearchResult result,
@@ -166,6 +208,22 @@ class _Runtime extends LegacyJsRuntime {
   }
 }
 
+class _Host extends PlayerHost {
+  final List<PlayerRouteArgs> opened = [];
+  final List<Object?> results = [];
+
+  @override
+  Future<Object?> open(
+    Object args, {
+    GoRouter? router,
+    Object? tag,
+    PlayerHandoff? handoff,
+  }) async {
+    opened.add(args as PlayerRouteArgs);
+    return results.isEmpty ? null : results.removeAt(0);
+  }
+}
+
 class _Library extends LocalLibraryController {
   @override
   List<LibraryItem> build() => [];
@@ -182,7 +240,7 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-Future<(_Runtime, GoRouter)> _open(
+Future<(_Runtime, _Host, GoRouter)> _open(
   WidgetTester tester,
   MediaItem item,
   List<MediaItem> franchise,
@@ -192,6 +250,7 @@ Future<(_Runtime, GoRouter)> _open(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final runtime = _Runtime(answers);
+  final host = _Host();
   final router = GoRouter(
     initialLocation: '/watch/${Uri.encodeComponent(item.id)}',
     routes: [
@@ -212,6 +271,7 @@ Future<(_Runtime, GoRouter)> _open(
       overrides: [
         legacyJsAddonsProvider.overrideWith(_Addons.new),
         legacyJsRuntimeProvider.overrideWith((ref) => runtime),
+        playerHostProvider.overrideWith(() => host),
         localLibraryProvider.overrideWith(_Library.new),
         downloadsProvider.overrideWith(_Downloads.new),
         mediaDetailsProvider.overrideWith(
@@ -228,7 +288,7 @@ Future<(_Runtime, GoRouter)> _open(
     ),
   );
   await _settle(tester);
-  return (runtime, router);
+  return (runtime, host, router);
 }
 
 Future<void> _close(WidgetTester tester) async {
@@ -248,76 +308,97 @@ void main() {
   });
   tearDown(() => PersoBuild.debugOverride = null);
 
-  test('one row per work, seasons in order, extras last', () {
+  test('one row per work: seasons together, Kai and films apart', () {
     final works = groupSeries([
       ..._onePiece,
       _season('All Out', 1, 'Saison 1', score: 0.33),
+    ]).cast<SeriesResult>();
+    expect(works.map((w) => w.title), [
+      'One Piece',
+      'One Piece — Kai',
+      'One Piece — RED',
+      'One Piece — Strong World',
+      'One Piece — Z',
     ]);
-    expect(works.map((w) => w.title), ['One Piece']);
-    expect((works.single as SeriesResult).seasons.map(seasonNameOf), [
+    expect(works.first.seasons.map(seasonNameOf), [
       'Saga 1',
       'Saga 2',
       'Saga 10',
-      'Kai',
     ]);
+  });
+
+  test('a film page finds its own film', () {
+    final works = groupSeries(_onePiece);
+    String? found(String title) =>
+        workFor(_entry(9, title, format: 'MOVIE'), works, null)?.title;
+    expect(found('ONE PIECE FILM: RED'), 'One Piece — RED');
+    expect(found('One Piece Film: Strong World'), 'One Piece — Strong World');
+    expect(found('ONE PIECE FILM Z'), 'One Piece — Z');
+    expect(found('One Piece: Omatsuri Danshaku'), isNull);
+    expect(workFor(_entry(21, 'One Piece'), works, null)?.title, 'One Piece');
   });
 
   group('progress goes to the right entry', () {
     final s1 = _entry(1, 'Jujutsu Kaisen');
-    final movie = _entry(2, 'Jujutsu Kaisen 0', format: 'MOVIE');
     final s2 = _entry(3, 'Jujutsu Kaisen 2nd Season');
-    final order = _order([s1, movie, s2]);
-    SeasonTarget target(
+    List<String?> ids(
       MediaItem item,
-      int season, {
-      List<LegacyJsSearchResult>? of,
-      WatchOrder? franchise,
+      List<LegacyJsSearchResult> results,
+      List<MediaItem> franchise, {
       bool absolute = false,
     }) {
-      final series = _series(of ?? _jjk);
-      return seasonTarget(
+      final series = _main(results);
+      final entries = seasonEntries(
         item: item,
         series: series,
-        picked: series.seasons.firstWhere((s) => seasonOf(s) == season),
-        order: franchise ?? order,
-        absolute: absolute,
+        order: _order(franchise),
+        absolute: absolute ? series.seasons.map((s) => s.href).toSet() : {},
       );
+      return [for (final s in series.seasons) entries[s.href]?.id];
     }
 
-    test('each season opens its own AniList entry', () {
-      expect(target(s1, 1), isA<StayHere>());
-      expect((target(s1, 2) as OtherEntry).item.id, s2.id);
-      expect(target(s2, 2), isA<StayHere>());
-      expect((target(s2, 1) as OtherEntry).item.id, s1.id);
-    });
-
-    test('a film never counts as an episode of the series', () {
-      expect(target(s1, 101), isA<LocalTitle>());
-      expect(target(movie, 101), isA<StayHere>());
+    test('each season keeps its entry, from any page', () {
+      expect(ids(s1, _jjk, [s1, s2]), ['anilist:1', 'anilist:3']);
+      expect(ids(s2, _jjk, [s1, s2]), ['anilist:1', 'anilist:3']);
     });
 
     test('sagas with absolute numbers stay on the single entry', () {
       final op = _entry(21, 'One Piece');
-      final single = _order([op]);
       expect(
-        target(op, 10, of: _onePiece, franchise: single, absolute: true),
-        isA<StayHere>(),
+        ids(op, _onePiece, [op], absolute: true),
+        List.filled(3, 'anilist:21'),
       );
+      expect(ids(op, _onePiece, [op]), ['anilist:21', null, null]);
+    });
+
+    test('a sequel with its own name is another anime', () {
+      final naruto = _entry(20, 'Naruto');
+      final shippuden = _entry(1735, 'Naruto: Shippuuden');
+      final order = _order([naruto, shippuden]);
+      expect(animeEntries(shippuden, order).map((e) => e.id), ['anilist:1735']);
+      expect(animeEntries(naruto, order).map((e) => e.id), ['anilist:20']);
       expect(
-        target(op, 10, of: _onePiece, franchise: single),
-        isA<LocalTitle>(),
+        ids(
+          shippuden,
+          [
+            _season('NS', 1, 'Avec Fillers', aliases: ['Naruto Shippuden']),
+          ],
+          [naruto, shippuden],
+        ),
+        ['anilist:1735'],
       );
+      expect(animeEntries(s2, _order([s1, s2])).first.id, 'anilist:1');
     });
   });
 
-  testWidgets('One Piece: real title first, one row, then the saga', (
+  testWidgets('One Piece opens on its episodes, without the search', (
     tester,
   ) async {
     final op = _entry(
       21,
       'One Piece',
     ).copyWith(aliases: ["All'arrembaggio!", 'OP']);
-    final (runtime, _) = await _open(
+    final (runtime, _, _) = await _open(
       tester,
       op,
       [op],
@@ -327,51 +408,70 @@ void main() {
       },
     );
     expect(runtime.queries, ['One Piece']);
-    expect(find.text('One Piece'), findsNWidgets(2)); // header and source
-    expect(find.textContaining('Saga'), findsNothing);
-    expect(find.text('Search language priority'), findsNothing);
-
-    await tester.tap(find.text('One Piece').last);
-    await _settle(tester);
+    expect(find.text('Find Sources'), findsNothing);
+    expect(find.textContaining('Partie 1-1'), findsWidgets);
     expect(find.text('Saga 1'), findsOneWidget);
-    expect(find.text('Kai'), findsOneWidget);
-    await tester.tap(find.text('Saga 2'));
-    await _settle(tester);
-    expect(find.textContaining('Partie 2-51'), findsWidgets);
-    expect(find.byKey(const ValueKey('watch-season-button')), findsOneWidget);
-    expect(find.text('Saga 2'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('watch-season-button')));
     await _settle(tester);
+    expect(find.text('Kai'), findsNothing);
     await tester.tap(find.text('Saga 10'));
     await _settle(tester);
     expect(find.textContaining('Partie 10-451'), findsWidgets);
-    expect(find.textContaining('Partie 2-51'), findsNothing);
+    expect(find.textContaining('Partie 1-1'), findsNothing);
     expect(tester.takeException(), isNull);
     await _close(tester);
   });
 
-  testWidgets('season 2 moves to its own AniList page', (tester) async {
+  testWidgets('the last episode of season 1 goes on with season 2', (
+    tester,
+  ) async {
     final s1 = _entry(1, 'Jujutsu Kaisen');
     final s2 = _entry(3, 'Jujutsu Kaisen 2nd Season');
-    final (_, router) = await _open(
+    final (_, host, router) = await _open(
       tester,
       s1,
       [s1, s2],
       {'Jujutsu Kaisen': _jjk},
     );
-    await tester.tap(find.text('JJK'));
+    host.results.add(const PlayerNextEpisodeResult());
+    await tester.ensureVisible(find.textContaining('Partie 1-3').first);
+    await tester.tap(find.textContaining('Partie 1-3').first);
     await _settle(tester);
-    await tester.tap(find.text('Saison 2'));
-    await _settle(tester);
+
+    expect(host.opened.map((a) => a.bundle.episode.title), [
+      'Partie 1-3',
+      'Partie 2-1',
+    ]);
+    // Each season reports to its own entry, always as its first season.
+    expect(host.opened.map((a) => a.item.id), ['anilist:1', 'anilist:3']);
+    expect(host.opened.map((a) => a.seasonNumber), [1, 1]);
+    // Same page, now on season 2.
     expect(
       Uri.decodeComponent(
         router.routerDelegate.currentConfiguration.last.matchedLocation,
       ),
-      '/watch/anilist:3',
+      '/watch/anilist:1',
     );
-    expect(find.textContaining('Partie 2-1'), findsWidgets);
+    expect(find.text('Saison 2'), findsOneWidget);
+    expect((await LastSeason.of('anilist:1'))?.id, 'anilist:3');
     expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets('a film opens on the film', (tester) async {
+    final movie = _entry(2, 'Jujutsu Kaisen 0', format: 'MOVIE');
+    await _open(tester, movie, [movie], {'Jujutsu Kaisen 0': _jjk});
+    expect(find.text('Find Sources'), findsNothing);
+    expect(find.textContaining('Partie 1-1'), findsWidgets);
+    expect(find.byKey(const ValueKey('watch-season-button')), findsNothing);
+    await _close(tester);
+  });
+
+  testWidgets('an anime that is not found shows the search', (tester) async {
+    final item = _entry(5, 'Inconnu');
+    await _open(tester, item, [item], {});
+    expect(find.text('Find Sources'), findsOneWidget);
     await _close(tester);
   });
 }

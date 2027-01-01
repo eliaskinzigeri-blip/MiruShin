@@ -106,7 +106,7 @@ void main() {
     expect(WatchSession.initial(item).step, WatchStep.pickSource);
   });
 
-  test('seasons are numbered in order, films come last', () {
+  test('seasons are numbered in order, films have their own page', () {
     WatchOrderEntry entry(int id, String title, String format, bool main) =>
         WatchOrderEntry(
           media: WatchOrderMedia(
@@ -118,7 +118,8 @@ void main() {
           ),
           isMainline: main,
         );
-    final choices = franchiseSeasons(
+    final choices = animeSeasons(
+      _media('anilist:3', 'JJK 2'),
       WatchOrder(
         entries: [
           entry(1, 'JJK', 'TV', true),
@@ -128,7 +129,7 @@ void main() {
       ),
       'Saison',
     );
-    expect(choices.map((c) => c.label), ['Saison 1', 'Saison 2', 'JJK 0']);
+    expect(choices.map((c) => c.label), ['Saison 1', 'Saison 2']);
     expect(choices[1].item.id, 'anilist:3');
   });
 
