@@ -59,7 +59,6 @@ import '../../downloads/application/downloads_provider.dart';
 import '../../downloads/domain/download_models.dart';
 import '../../library/application/episode_progress_provider.dart';
 import '../../library/application/local_library_provider.dart';
-import '../../media_details/application/watch_order_provider.dart';
 import '../../media_details/domain/watch_order.dart';
 import '../../metadata/application/metadata_content_policy.dart';
 import '../../metadata/application/metadata_providers.dart';
@@ -69,6 +68,7 @@ import '../../player/application/player_host.dart';
 import '../../player/domain/player_models.dart';
 import '../../player/presentation/player_host_layer.dart';
 import '../../settings/application/settings_state.dart';
+import '../../source_titles/anime_work.dart';
 import '../../source_titles/season_sheet.dart';
 import '../../source_titles/series_seasons.dart';
 import '../../source_titles/source_title.dart';
@@ -280,6 +280,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
     _entry = null;
     _seasonItems = const <String, MediaItem>{};
     _rootId = null;
+    _linking = null;
     _openingSource = false;
     _networkSource = null;
     _resumePending = false;
@@ -322,9 +323,10 @@ class _WatchPageState extends ConsumerState<WatchPage> {
 
   Future<void> _offerResume(MediaItem opened) async {
     MediaItem item = opened;
+    final int? season = _opensAnime(item) ? takeSourceSeason(item.id) : null;
     final int revision = ++_resumeRevision;
     _resumePending = true;
-    if (_opensAnime(item) && !takeExactSeason(item.id) && !widget.resume) {
+    if (_opensAnime(item) && season == null && !widget.resume) {
       final MediaItem? last = await LastSeason.of(item.id);
       if (!mounted || _resumeRevision != revision) return;
       if (last != null &&
@@ -336,10 +338,15 @@ class _WatchPageState extends ConsumerState<WatchPage> {
     }
     ResumeOffer? offer;
     try {
-      offer = await findVideoResume(
-        ref,
-        item,
-      ).timeout(const Duration(seconds: 4));
+      // A season tapped on the page of the anime is already a choice.
+      if (season == null) {
+        offer = await findVideoResume(
+          ref,
+          item,
+        ).timeout(const Duration(seconds: 4));
+      } else {
+        await Future<void>.delayed(Duration.zero);
+      }
     } on Object {
       // A damaged record or a slow addon list must not hold up the page.
     }
@@ -391,7 +398,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
     } else if (!accepted && isSourceTitleId(item.id)) {
       await _openSourceTitle(item, revision);
     } else if (!accepted && _opensAnime(item)) {
-      await _openAnime(item, revision);
+      await _openAnime(item, revision, season: season);
     }
   }
 
@@ -455,64 +462,21 @@ class _WatchPageState extends ConsumerState<WatchPage> {
   String? _rootId;
   bool _openingSource = false;
 
-  Future<WatchOrder?> _franchise(MediaItem item) async {
-    final int? malId = int.tryParse(item.externalIds['mal'] ?? '');
-    if (malId == null || malId <= 0) return null;
-    // Keeps the provider alive during the request.
-    final kept = _container.listen(watchOrderProvider(malId), (_, _) {});
-    try {
-      return await _container
-          .read(watchOrderProvider(malId).future)
-          .timeout(const Duration(seconds: 4));
-    } on Object {
-      return null; // Only certain matches are used then.
-    } finally {
-      kept.close();
-    }
-  }
+  Future<void>? _linking;
 
   /// Finds the anime in the addons and opens it without showing the search.
-  Future<void> _openAnime(MediaItem item, int revision) async {
+  Future<void> _openAnime(MediaItem item, int revision, {int? season}) async {
     setState(() => _openingSource = true);
-    bool current() =>
-        mounted &&
-        _resumeRevision == revision &&
-        _lastItem?.id == item.id &&
-        _session?.source == null &&
-        _networkSource == null;
-    SeriesResult? series;
     try {
-      final Future<WatchOrder?> order = _franchise(item);
-      final access = await ref.read(legacyAddonAccessProvider.future);
-      await ref.read(legacyJsAddonsProvider.notifier).ensureLoaded();
-      if (!current()) return;
-      for (final addon in ref.read(legacyJsAddonsProvider).enabledOrdered) {
-        if (!access.allows(addon.id) ||
-            !legacyVideoTypes(addon.manifest).contains(item.type.name)) {
-          continue;
-        }
-        final provider = legacyJsSourceSearchProvider(
-          LegacyJsSourceSearchRequest(
-            media: item,
-            languageCodes: ref.read(legacyJsSourceLanguagesProvider),
-            addonId: addon.id,
-          ),
-        );
-        final kept = _container.listen(provider, (_, _) {});
-        try {
-          final bundle = await _container
-              .read(provider.future)
-              .timeout(const Duration(seconds: 20));
-          series = workFor(item, groupSeries(bundle.results), await order);
-        } on Object catch (error) {
-          debugPrint('[Perso] ${addon.manifest.sourceName}: $error');
-        } finally {
-          kept.close();
-        }
-        if (!current()) return;
-        if (series != null) break;
+      final SeriesResult? series = await findAnimeWork(_container, item);
+      if (!mounted ||
+          _resumeRevision != revision ||
+          _lastItem?.id != item.id ||
+          _session?.source != null ||
+          _networkSource != null) {
+        return;
       }
-      if (series != null) await _openSeries(series);
+      if (series != null) await _openSeries(series, season: season);
     } finally {
       if (mounted && _resumeRevision == revision) {
         setState(() => _openingSource = false);
@@ -520,45 +484,66 @@ class _WatchPageState extends ConsumerState<WatchPage> {
     }
   }
 
-  /// Loads what links the seasons to their AniList entries.
+  /// Links the seasons to their AniList entries. What the names do not tell
+  /// needs the episode lists, read by [_linking] while the page is shown.
   Future<void> _linkSeries(MediaItem item, SeriesResult series) async {
-    final WatchOrder? order = await _franchise(item);
+    final WatchOrder? order = await franchiseOf(_container, item);
     if (!mounted) return;
-    Map<String, MediaItem> entries = seasonEntries(
-      item: item,
-      series: series,
-      order: order,
-    );
-    // Sagas numbered after the whole show stay on its single entry.
-    final Iterable<LegacyJsSearchResult> open = series.seasons.where(
-      (season) => !entries.containsKey(season.href),
-    );
-    if (series.isMain && open.isNotEmpty) {
-      bool absolute = false;
+    _rootId = animeEntries(item, order).first.id;
+    _series = series;
+    _seasonItems = seasonEntries(item: item, series: series, order: order);
+    _linking = _seasonItems.length == series.seasons.length
+        ? null
+        : _linkByEpisodes(item, series, order);
+  }
+
+  Future<void> _linkByEpisodes(
+    MediaItem item,
+    SeriesResult series,
+    WatchOrder? order,
+  ) async {
+    final Map<String, List<LegacyJsEpisode>> episodes =
+        <String, List<LegacyJsEpisode>>{};
+    Future<void> load(LegacyJsSearchResult season) async {
+      final addon = _container
+          .read(legacyJsAddonsProvider)
+          .byId(season.addonId);
+      if (addon == null) return;
       try {
-        final List<LegacyJsEpisode> episodes = await _loadSourceEpisodes(
-          LegacyJsSourceRequest(
-            addonId: open.first.addonId,
-            result: open.first,
-          ),
-        );
-        absolute = episodes.isNotEmpty && episodes.first.number > 1;
+        episodes[season.href] = await _container
+            .read(legacyJsRuntimeProvider)
+            .extractEpisodes(addon: addon, result: season)
+            .timeout(const Duration(seconds: 12));
       } on Object {
         // Without the numbers, progress stays on this device.
       }
-      if (!mounted) return;
-      if (absolute) {
-        entries = seasonEntries(
-          item: item,
-          series: series,
-          order: order,
-          absolute: open.map((season) => season.href).toSet(),
-        );
+    }
+
+    // One list is enough to recognize absolute numbers (One Piece).
+    final LegacyJsSearchResult probe = series.seasons.firstWhere(
+      (season) => !_seasonItems.containsKey(season.href),
+    );
+    await load(probe);
+    if ((episodes[probe.href]?.firstOrNull?.number ?? 1) > 1) {
+      for (final season in series.seasons.skip(1)) {
+        episodes.putIfAbsent(season.href, () => episodes[probe.href]!);
+      }
+    } else if (series.seasons.length <= 10) {
+      for (final season in series.seasons) {
+        if (!mounted || !identical(_series, series)) return;
+        if (!episodes.containsKey(season.href)) await load(season);
       }
     }
-    _rootId = animeEntries(item, order).first.id;
-    _series = series;
-    _seasonItems = entries;
+    if (!identical(_series, series)) return;
+    _seasonItems = <String, MediaItem>{
+      ...seasonEntries(
+        item: item,
+        series: series,
+        order: order,
+        episodes: episodes,
+      ),
+      ..._seasonItems,
+    };
   }
 
   /// The entry that receives the progress of [season].
@@ -576,14 +561,30 @@ class _WatchPageState extends ConsumerState<WatchPage> {
         ),
       );
 
-  Future<void> _openSeries(SeriesResult series, {bool choose = false}) async {
+  Future<void> _openSeries(
+    SeriesResult series, {
+    bool choose = false,
+    int? season,
+  }) async {
     final MediaItem? item = _lastItem;
     if (item == null) return;
     await _linkSeries(item, series);
-    if (!mounted || _lastItem?.id != item.id) return;
-    final LegacyJsSearchResult? own = series.seasons
-        .where((season) => _seasonItems[season.href]?.id == item.id)
+    bool current() =>
+        mounted && _lastItem?.id == item.id && identical(_series, series);
+    if (!current()) return;
+    LegacyJsSearchResult? find() => series.seasons
+        .where(
+          (result) => season == null
+              ? _seasonItems[result.href]?.id == item.id
+              : seasonOf(result) == season,
+        )
         .firstOrNull;
+    LegacyJsSearchResult? own = find();
+    if (own == null || season != null) {
+      await _linking;
+      if (!current()) return;
+      own = find();
+    }
     if (!choose && own != null) {
       _showSeason(own);
     } else {
@@ -599,9 +600,9 @@ class _WatchPageState extends ConsumerState<WatchPage> {
             series: series,
             current: _session?.source?.href,
           );
-    if (picked != null && mounted && identical(_series, series)) {
-      _showSeason(picked);
-    }
+    if (picked == null) return;
+    await _linking;
+    if (mounted && identical(_series, series)) _showSeason(picked);
   }
 
   void _showSeason(LegacyJsSearchResult season) {
@@ -652,6 +653,7 @@ class _WatchPageState extends ConsumerState<WatchPage> {
         .read(legacyJsRuntimeProvider)
         .extractEpisodes(addon: addon, result: next);
     if (episodes.isEmpty) return null;
+    await _linking;
     final MediaItem item = _itemOf(series!, next);
     return (
       source: next,

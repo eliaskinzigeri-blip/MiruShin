@@ -3,28 +3,36 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/app_routes.dart';
-import '../../app/localization/app_localizations.dart';
 import '../../app/theme/app_spacing.dart';
 import '../../core/perso_build.dart';
 import '../../shared/models/media_item.dart';
 import '../media_details/application/watch_order_provider.dart';
 import '../media_details/domain/watch_order.dart';
+import 'anime_work.dart';
 import 'series_seasons.dart';
 import 'source_title.dart';
 import 'source_title_providers.dart';
 
-typedef SeasonChoice = ({String label, String tooltip, MediaItem item});
+/// The seasons as the addon lists them, for the page of an anime. The search
+/// is kept, so that the episodes open at once afterwards.
+final animeSeasonsProvider = FutureProvider.autoDispose
+    .family<SeriesResult?, AnimePage>((Ref ref, AnimePage page) async {
+      final SeriesResult? work = await findAnimeWork(ref.container, page.item);
+      return work != null && work.isMain ? work : null;
+    });
 
-/// The seasons of one anime, in order of release. Films and specials have
-/// their own page, linked from the watch order.
-List<SeasonChoice> animeSeasons(
-  MediaItem item,
-  WatchOrder order,
-  String seasonWord,
-) => <SeasonChoice>[
-  for (final (int index, MediaItem entry) in animeEntries(item, order).indexed)
-    (label: '$seasonWord ${index + 1}', tooltip: entry.title, item: entry),
-];
+@immutable
+class AnimePage {
+  const AnimePage(this.item);
+  final MediaItem item;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AnimePage && other.item.id == item.id;
+
+  @override
+  int get hashCode => item.id.hashCode;
+}
 
 class SeasonSelector extends ConsumerWidget {
   const SeasonSelector({required this.item, super.key});
@@ -49,18 +57,16 @@ class SeasonSelector extends ConsumerWidget {
           ),
       ]);
     }
+    if (!PersoBuild.groupSeasons || isExtraEntry(item)) {
+      return const SizedBox.shrink();
+    }
     // The watch order section of this page loads the same data.
     final int? malId = int.tryParse(item.externalIds['mal'] ?? '');
     if (malId == null || malId <= 0) return const SizedBox.shrink();
     final WatchOrder? order = ref.watch(watchOrderProvider(malId)).value;
     if (order == null) return const SizedBox.shrink();
-    final List<SeasonChoice> seasons = animeSeasons(
-      item,
-      order,
-      context.t('Season'),
-    );
-    final MediaItem root = seasons.first.item;
-    if (PersoBuild.groupSeasons && root.id != item.id) {
+    final MediaItem root = animeEntries(item, order).first;
+    if (root.id != item.id) {
       // One page per anime: a later season opens the page of the first one.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) {
@@ -73,17 +79,17 @@ class SeasonSelector extends ConsumerWidget {
       });
       return const SizedBox.shrink();
     }
+    final SeriesResult? work = ref
+        .watch(animeSeasonsProvider(AnimePage(item)))
+        .value;
     return _SeasonBar(<Widget>[
-      for (final SeasonChoice choice in seasons)
+      for (final season in work?.seasons ?? const [])
         ActionChip(
-          label: _label(choice.label),
-          tooltip: choice.tooltip,
+          label: _label(seasonNameOf(season)),
+          tooltip: seasonNameOf(season),
           onPressed: () {
-            openExactSeason(choice.item.id);
-            context.push(
-              AppRoutes.watchPath(choice.item.id),
-              extra: choice.item,
-            );
+            rememberSourceSeason(item.id, seasonOf(season));
+            context.push(AppRoutes.watchPath(item.id), extra: item);
           },
         ),
     ]);

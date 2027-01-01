@@ -87,8 +87,8 @@ List<String> _namesOf(MediaItem item) => <String>[
 ].where((String name) => name.trim().isNotEmpty).toList(growable: false);
 
 final RegExp _sequelMarker = RegExp(
-  r'\b(season|saison|part|cour|arc)\b|\b(2nd|3rd|[4-9]th|1\dth)\b|'
-  r'\b(ii|iii|iv|v|vi)$|(^|\s)[2-9]$|-hen\b',
+  r'\b(season|saison|part|cour|arc|zenpen|kouhen)\b|'
+  r'\b(2nd|3rd|[4-9]th|1\dth)\b|\b(ii|iii|iv|v|vi)$|(^|\s)[2-9]$|-hen\b',
   caseSensitive: false,
 );
 
@@ -98,6 +98,14 @@ bool isLaterSeason(MediaItem item) => <String>[
   item.title,
   item.originalTitle,
 ].any((String name) => _sequelMarker.hasMatch(name.trim()));
+
+bool _isSecondPart(MediaItem item) =>
+    <String>[item.title, item.originalTitle].any(
+      (String name) => RegExp(
+        r'\b(part|cour)\s*([2-9]|ii|iii)\b|\b[2-9](nd|rd|th) cour\b|\bkouhen\b',
+        caseSensitive: false,
+      ).hasMatch(name),
+    );
 
 List<MediaItem> _serial(WatchOrder? order) => <MediaItem>[
   for (final WatchOrderEntry entry in order?.entries ?? const [])
@@ -110,21 +118,42 @@ List<MediaItem> _serial(WatchOrder? order) => <MediaItem>[
       entry.media.item,
 ];
 
+/// The first season that [entry] goes on with, or itself. Spin-offs can be
+/// released in between, so the name has to start the same way.
+MediaItem _rootOf(MediaItem entry, List<MediaItem> serial) {
+  if (!isLaterSeason(entry)) return entry;
+  final List<String> names = <String>[
+    entry.title,
+    entry.originalTitle,
+  ].map(_plain).where((name) => name.isNotEmpty).toList();
+  MediaItem root = entry;
+  int longest = 0;
+  for (final MediaItem other in serial) {
+    if (other.id == entry.id) break;
+    if (isLaterSeason(other)) continue;
+    for (final String base in <String>[
+      other.title,
+      other.originalTitle,
+    ].map(_plain)) {
+      if (base.length > longest &&
+          names.any((name) => '$name '.startsWith('$base '))) {
+        root = other;
+        longest = base.length;
+      }
+    }
+  }
+  return root;
+}
+
 /// The AniList entries that make one anime with [item], oldest first.
 /// Only [item] when the franchise is unknown or [item] is a film or a special.
 List<MediaItem> animeEntries(MediaItem item, WatchOrder? order) {
   final List<MediaItem> serial = _serial(order);
-  final int index = serial.indexWhere((entry) => entry.id == item.id);
-  if (index < 0) return <MediaItem>[item];
-  int start = index;
-  while (start > 0 && isLaterSeason(serial[start])) {
-    start--;
-  }
-  int end = index + 1;
-  while (end < serial.length && isLaterSeason(serial[end])) {
-    end++;
-  }
-  return serial.sublist(start, end);
+  if (!serial.any((entry) => entry.id == item.id)) return <MediaItem>[item];
+  final MediaItem root = _rootOf(item, serial);
+  return serial
+      .where((entry) => _rootOf(entry, serial).id == root.id)
+      .toList(growable: false);
 }
 
 bool isExtraEntry(MediaItem item) =>
@@ -151,12 +180,14 @@ LegacyJsSearchResult? _named(MediaItem item, SeriesResult series) {
 
 /// The AniList entry of each season of [series], by href. A season without a
 /// certain entry is absent: its progress must not be sent to another one.
-/// [absolute] holds the seasons numbered after the whole show (One Piece).
+///
+/// [episodes] holds the lists already read. They tell sagas numbered after the
+/// whole show (One Piece), and seasons that AniList names after their arc.
 Map<String, MediaItem> seasonEntries({
   required MediaItem item,
   required SeriesResult series,
   required WatchOrder? order,
-  Set<String> absolute = const <String>{},
+  Map<String, List<LegacyJsEpisode>> episodes = const {},
 }) {
   if (!series.isMain || isExtraEntry(item)) {
     return <String, MediaItem>{
@@ -165,32 +196,91 @@ Map<String, MediaItem> seasonEntries({
   }
   final List<MediaItem> serial = _serial(order);
   final List<MediaItem> own = animeEntries(item, order);
-  final List<MediaItem> aligned = own.length == series.seasons.length
-      ? own
-      : serial.length == series.seasons.length
-      ? serial
-      : const <MediaItem>[];
   final Map<String, MediaItem> entries = <String, MediaItem>{};
   for (final MediaItem entry in <MediaItem>{...own, ...serial}) {
     final LegacyJsSearchResult? season = _named(entry, series);
     if (season != null) entries.putIfAbsent(season.href, () => entry);
   }
-  for (final (int index, MediaItem entry) in aligned.indexed) {
-    final String href = series.seasons[index].href;
-    if (entries.values.any((known) => known.id == entry.id)) continue;
-    entries.putIfAbsent(href, () => entry);
+  void add(String href, MediaItem entry) {
+    if (!entries.values.any((known) => known.id == entry.id)) {
+      entries.putIfAbsent(href, () => entry);
+    }
   }
-  final LegacyJsSearchResult first = series.seasons.first;
+
+  final String first = series.seasons.first.href;
   if (order != null && own.first.id == serial.firstOrNull?.id) {
-    entries.putIfAbsent(first.href, () => own.first);
+    add(first, own.first);
   }
-  final MediaItem? whole = own.length == 1 ? entries[first.href] : null;
-  if (whole != null) {
-    for (final String href in absolute) {
-      entries.putIfAbsent(href, () => whole);
+  _alignByLength(series.seasons, own, episodes, entries).forEach(add);
+  // The addon keeps the parts of a season together.
+  final List<MediaItem> whole = own
+      .where((entry) => !_isSecondPart(entry))
+      .toList(growable: false);
+  for (final List<MediaItem> list in <List<MediaItem>>[own, whole, serial]) {
+    if (list.length != series.seasons.length) continue;
+    for (final (int index, MediaItem entry) in list.indexed) {
+      add(series.seasons[index].href, entry);
+    }
+  }
+  final MediaItem? show = entries[first];
+  for (final LegacyJsSearchResult season in series.seasons.skip(1)) {
+    final double number = episodes[season.href]?.firstOrNull?.number ?? 1;
+    if (show != null &&
+        number > 1 &&
+        (show.episodeCount == null || show.episodeCount! >= number)) {
+      entries.putIfAbsent(season.href, () => show);
     }
   }
   return entries;
+}
+
+/// Seasons and entries follow the same order. A season of the addon can hold
+/// several entries (two parts), and an entry can have no season here.
+/// Returns nothing unless one single reading is possible.
+Map<String, MediaItem> _alignByLength(
+  List<LegacyJsSearchResult> seasons,
+  List<MediaItem> entries,
+  Map<String, List<LegacyJsEpisode>> episodes,
+  Map<String, MediaItem> known,
+) {
+  final List<List<int>> solutions = <List<int>>[];
+  void search(int season, int from, List<int> chosen) {
+    if (solutions.length > 1) return;
+    if (season == seasons.length) {
+      solutions.add(chosen);
+      return;
+    }
+    final String href = seasons[season].href;
+    final int length =
+        episodes[href]
+            ?.where((e) => e.number == e.number.roundToDouble())
+            .length ??
+        0;
+    final MediaItem? fixed = known[href];
+    for (int start = from; start < entries.length; start++) {
+      if (fixed != null && entries[start].id != fixed.id) continue;
+      int total = 0;
+      int end = start;
+      while (end < entries.length && total < length) {
+        final int? count = entries[end].episodeCount;
+        if (count == null || count <= 0) break;
+        total += count;
+        end++;
+      }
+      if (length > 0 && total == length) {
+        search(season + 1, end, <int>[...chosen, start]);
+      } else if (fixed != null) {
+        search(season + 1, start + 1, <int>[...chosen, start]);
+      }
+    }
+  }
+
+  search(0, 0, const <int>[]);
+  if (solutions.length != 1) return const <String, MediaItem>{};
+  return <String, MediaItem>{
+    for (final (int season, int entry) in solutions.single.indexed)
+      seasons[season].href: entries[entry],
+  };
 }
 
 String _plain(String text) => text
@@ -214,14 +304,64 @@ SeriesResult? workFor(
   final List<SeriesResult> films = works
       .where((work) => !work.isMain)
       .toList(growable: false);
-  final List<String> names = _namesOf(item).map(_plain).toList();
+  final SeriesResult? named = _filmNamed(item, films);
+  if (named != null) return named;
+  if (films.isEmpty) {
+    return works.length == 1 && works.single.seasons.length == 1
+        ? works.single
+        : null;
+  }
+  if (!_isMovie(item)) return null;
+  // Japanese and French titles cannot be compared. Both lists follow the
+  // order of release, so films between two known ones match one by one.
+  final List<MediaItem> movies = <MediaItem>[
+    for (final WatchOrderEntry entry in order?.entries ?? const [])
+      if (_isMovie(entry.media.item) ||
+          entry.media.format.toUpperCase() == 'MOVIE')
+        entry.media.item,
+  ];
+  final List<SeriesResult> real = films.where((f) => f.isFilm).toList();
+  final int index = movies.indexWhere((movie) => movie.id == item.id);
+  if (movies.length <= 1) return real.length == 1 ? real.single : null;
+  if (index < 0) return null;
+  int anchor(MediaItem movie) {
+    final SeriesResult? film = _filmNamed(movie, films);
+    return film == null ? -1 : real.indexOf(film);
+  }
+
+  int before = index - 1, after = index + 1;
+  while (before >= 0 && anchor(movies[before]) < 0) {
+    before--;
+  }
+  while (after < movies.length && anchor(movies[after]) < 0) {
+    after++;
+  }
+  final int from = before < 0 ? -1 : anchor(movies[before]);
+  final int to = after == movies.length ? real.length : anchor(movies[after]);
+  // At least one known film, and as many unknown ones on both sides.
+  if ((before < 0 && after == movies.length) || to - from != after - before) {
+    return null;
+  }
+  return real[from + index - before];
+}
+
+bool _isMovie(MediaItem item) =>
+    item.type == MediaType.movie ||
+    item.externalIds['anilist_format']?.toUpperCase() == 'MOVIE';
+
+/// Synonyms are written by users and can name another film: titles first.
+SeriesResult? _filmNamed(MediaItem item, List<SeriesResult> films) =>
+    _filmIn(<String>[item.title, item.originalTitle], films) ??
+    _filmIn(item.aliases, films);
+
+SeriesResult? _filmIn(List<String> titles, List<SeriesResult> films) {
+  final List<String> names = titles.map(_plain).toList();
   const Set<String> common = <String>{
     'film', 'films', 'movie', 'the', 'le', 'la', 'les', 'un', 'une', //
     'of', 'de', 'du', 'des', 'et', 'and', 'l', 'd', 's', 'a',
   };
   int best = 0;
-  SeriesResult? found;
-  bool tied = false;
+  final List<SeriesResult> found = <SeriesResult>[];
   for (final SeriesResult film in films) {
     // "RED" must be a word of "One Piece Film: Red".
     final Set<String> series = _plain(film.parent).split(' ').toSet();
@@ -230,32 +370,15 @@ SeriesResult? workFor(
         .where((w) => !common.contains(w) && !series.contains(w))
         .toSet();
     if (words.isEmpty ||
+        words.length < best ||
         !names.any((name) => name.split(' ').toSet().containsAll(words))) {
       continue;
     }
-    if (words.length == best) tied = true;
-    if (words.length > best) {
-      best = words.length;
-      found = film;
-      tied = false;
-    }
+    if (words.length > best) found.clear();
+    best = words.length;
+    found.add(film);
   }
-  if (found != null && !tied) return found;
-  if (films.isEmpty) {
-    return works.length == 1 && works.single.seasons.length == 1
-        ? works.single
-        : null;
-  }
-  // One film on each side: the titles may only differ by their language.
-  final int movies = <String>{
-    for (final WatchOrderEntry entry in order?.entries ?? const [])
-      if (entry.media.format.toUpperCase() == 'MOVIE') entry.media.item.id,
-  }.length;
-  final List<SeriesResult> real = films.where((f) => f.isFilm).toList();
-  final bool movie =
-      item.type == MediaType.movie ||
-      item.externalIds['anilist_format']?.toUpperCase() == 'MOVIE';
-  return movie && movies <= 1 && real.length == 1 ? real.single : null;
+  return found.length == 1 ? found.single : null;
 }
 
 /// The season that follows, ready to play.
@@ -265,13 +388,6 @@ typedef SeasonStep = ({
   int seasonNumber,
   List<LegacyJsEpisode> episodes,
 });
-
-/// Pages opened from a season button: open exactly this entry, not the season
-/// watched last.
-final Set<String> _exactSeasons = <String>{};
-
-void openExactSeason(String mediaId) => _exactSeasons.add(mediaId);
-bool takeExactSeason(String mediaId) => _exactSeasons.remove(mediaId);
 
 /// Remembers the season watched last, so that the page of the anime goes on
 /// with it.

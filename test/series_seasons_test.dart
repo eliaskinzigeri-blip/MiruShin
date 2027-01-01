@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:mirushin/app/app_routes.dart';
 import 'package:mirushin/app/localization/app_localizations.dart';
 import 'package:mirushin/app/theme/app_theme.dart';
 import 'package:mirushin/app/theme/editorial_theme.dart';
@@ -18,7 +19,9 @@ import 'package:mirushin/features/media_details/domain/watch_order.dart';
 import 'package:mirushin/features/metadata/application/metadata_providers.dart';
 import 'package:mirushin/features/player/application/player_host.dart';
 import 'package:mirushin/features/player/domain/player_models.dart';
+import 'package:mirushin/features/source_titles/season_selector.dart';
 import 'package:mirushin/features/source_titles/series_seasons.dart';
+import 'package:mirushin/features/source_titles/source_title_providers.dart';
 import 'package:mirushin/features/watch/presentation/watch_page.dart';
 import 'package:mirushin/shared/models/library_item.dart';
 import 'package:mirushin/shared/models/media_item.dart';
@@ -66,27 +69,41 @@ LegacyJsSearchResult _film(String parent, String name) => _season(
   parent: parent,
 );
 
-MediaItem _entry(int id, String title, {String format = 'TV'}) => MediaItem(
-  id: 'anilist:$id',
-  title: title,
-  originalTitle: title,
-  overview: '',
-  type: MediaType.anime,
-  year: 2020,
-  posterUrl: '',
-  backdropUrl: '',
-  rating: 8,
-  genres: const [],
-  sourceProvider: 'AniList',
-  externalIds: {
-    'anilist': '$id',
-    'mal': '$id',
-    'anilist_type': 'ANIME',
-    'anilist_is_adult': 'false',
-    'anilist_format': format,
-  },
-  statusLabel: 'FINISHED',
-);
+List<LegacyJsEpisode> _numbers(int first, int count) => [
+  for (var n = first; n < first + count; n++)
+    LegacyJsEpisode(
+      number: n.toDouble(),
+      href: '$n',
+      title: '',
+      image: '',
+      description: '',
+      duration: '',
+    ),
+];
+
+MediaItem _entry(int id, String title, {String format = 'TV', int? episodes}) =>
+    MediaItem(
+      episodeCount: episodes,
+      id: 'anilist:$id',
+      title: title,
+      originalTitle: title,
+      overview: '',
+      type: MediaType.anime,
+      year: 2020,
+      posterUrl: '',
+      backdropUrl: '',
+      rating: 8,
+      genres: const [],
+      sourceProvider: 'AniList',
+      externalIds: {
+        'anilist': '$id',
+        'mal': '$id',
+        'anilist_type': 'ANIME',
+        'anilist_is_adult': 'false',
+        'anilist_format': format,
+      },
+      statusLabel: 'FINISHED',
+    );
 
 WatchOrder _order(List<MediaItem> items) => WatchOrder(
   entries: [
@@ -338,6 +355,30 @@ void main() {
     expect(workFor(_entry(21, 'One Piece'), works, null)?.title, 'One Piece');
   });
 
+  test('films with a Japanese title follow the order of release', () {
+    final movies = [
+      _entry(11, 'One Piece: Omatsuri Danshaku', format: 'MOVIE'),
+      _entry(12, 'ONE PIECE FILM: STRONG WORLD', format: 'MOVIE'),
+      _entry(13, 'ONE PIECE FILM: RED', format: 'MOVIE'),
+      _entry(14, 'ONE PIECE FILM: BAAD', format: 'MOVIE'),
+    ];
+    final works = groupSeries([
+      _season('One Piece', 1, 'Saga 1'),
+      _film('One Piece', 'Le Baron'),
+      _film('One Piece', 'Strong World'),
+      _film('One Piece', 'RED'),
+    ]);
+    expect(
+      [for (final m in movies) workFor(m, works, _order(movies))?.title],
+      [
+        'One Piece — Le Baron',
+        'One Piece — Strong World',
+        'One Piece — RED',
+        null,
+      ],
+    );
+  });
+
   group('progress goes to the right entry', () {
     final s1 = _entry(1, 'Jujutsu Kaisen');
     final s2 = _entry(3, 'Jujutsu Kaisen 2nd Season');
@@ -345,14 +386,18 @@ void main() {
       MediaItem item,
       List<LegacyJsSearchResult> results,
       List<MediaItem> franchise, {
-      bool absolute = false,
+      Map<int, (int, int)> lists = const {},
     }) {
       final series = _main(results);
       final entries = seasonEntries(
         item: item,
         series: series,
         order: _order(franchise),
-        absolute: absolute ? series.seasons.map((s) => s.href).toSet() : {},
+        episodes: {
+          for (final s in series.seasons)
+            if (lists[seasonOf(s)] case (final int first, final int count))
+              s.href: _numbers(first, count),
+        },
       );
       return [for (final s in series.seasons) entries[s.href]?.id];
     }
@@ -365,10 +410,47 @@ void main() {
     test('sagas with absolute numbers stay on the single entry', () {
       final op = _entry(21, 'One Piece');
       expect(
-        ids(op, _onePiece, [op], absolute: true),
+        ids(op, _onePiece, [op], lists: {2: (62, 82), 10: (878, 211)}),
         List.filled(3, 'anilist:21'),
       );
       expect(ids(op, _onePiece, [op]), ['anilist:21', null, null]);
+    });
+
+    test('seasons named after their arc are told by their length', () {
+      final list = [
+        _entry(1, 'Kimetsu no Yaiba', episodes: 26),
+        _entry(2, 'Kimetsu no Yaiba: Mugen Ressha-hen (TV)', episodes: 7),
+        _entry(3, 'Kimetsu no Yaiba: Yuukaku-hen', episodes: 11),
+        _entry(4, 'Kimetsu no Yaiba: Katanakaji no Sato-hen', episodes: 11),
+        _entry(5, 'Kimetsu no Yaiba: Hashira Geiko-hen', episodes: 8),
+      ];
+      final results = [
+        for (var i = 1; i <= 4; i++) _season('Demon Slayer', i, 'Saison $i'),
+      ];
+      const lengths = {1: (1, 26), 2: (1, 11), 3: (1, 11), 4: (1, 8)};
+      expect(ids(list.first, results, list, lists: lengths), [
+        'anilist:1',
+        'anilist:3',
+        'anilist:4',
+        'anilist:5',
+      ]);
+      // Two readings are possible: nothing is guessed.
+      expect(ids(list.first, results.take(2).toList(), list, lists: lengths), [
+        'anilist:1',
+        null,
+      ]);
+    });
+
+    test('a spin-off released in between does not split the anime', () {
+      final list = [
+        _entry(1, 'Boku no Hero Academia'),
+        _entry(2, 'Vigilante: Boku no Hero Academia ILLEGALS'),
+        _entry(3, 'Boku no Hero Academia FINAL SEASON'),
+      ];
+      expect(animeEntries(list[2], _order(list)).map((e) => e.id), [
+        'anilist:1',
+        'anilist:3',
+      ]);
     });
 
     test('a sequel with its own name is another anime', () {
@@ -456,6 +538,76 @@ void main() {
     expect(find.text('Saison 2'), findsOneWidget);
     expect((await LastSeason.of('anilist:1'))?.id, 'anilist:3');
     expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets('the page of the anime goes on with the last season', (
+    tester,
+  ) async {
+    final s1 = _entry(1, 'Jujutsu Kaisen');
+    final s2 = _entry(3, 'Jujutsu Kaisen 2nd Season');
+    final answers = {'Jujutsu Kaisen': _jjk, 'Jujutsu Kaisen 2nd Season': _jjk};
+    await LastSeason.save(s1.id, s2);
+    await _open(tester, s1, [s1, s2], answers);
+    expect(find.text('Saison 2'), findsOneWidget);
+    expect(find.textContaining('Partie 2-1'), findsWidgets);
+    await _close(tester);
+
+    // A season tapped on the page of the anime comes first.
+    rememberSourceSeason(s1.id, 1);
+    await _open(tester, s1, [s1, s2], answers);
+    expect(find.text('Saison 1'), findsOneWidget);
+    expect(find.textContaining('Partie 1-1'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets('season 2 opens the page of the anime, with its seasons', (
+    tester,
+  ) async {
+    final s1 = _entry(1, 'Jujutsu Kaisen');
+    final s2 = _entry(3, 'Jujutsu Kaisen 2nd Season');
+    final router = GoRouter(
+      initialLocation: '/details/anilist:3',
+      routes: [
+        GoRoute(
+          path: '/:any/:id',
+          builder: (_, state) => Scaffold(
+            body: SeasonSelector(
+              item: state.pathParameters['id'] == s2.id ? s2 : s1,
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          legacyJsAddonsProvider.overrideWith(_Addons.new),
+          legacyJsRuntimeProvider.overrideWith(
+            (ref) => _Runtime({'Jujutsu Kaisen': _jjk}),
+          ),
+          watchOrderProvider.overrideWith((ref, id) async => _order([s1, s2])),
+        ],
+        child: MaterialApp.router(
+          localizationsDelegates: const [AppLocalizations.delegate],
+          routerConfig: router,
+        ),
+      ),
+    );
+    await _settle(tester);
+    expect(
+      Uri.decodeComponent(
+        router.routerDelegate.currentConfiguration.last.matchedLocation,
+      ),
+      AppRoutes.mediaDetailsPath(s1.id).contains('%')
+          ? Uri.decodeComponent(AppRoutes.mediaDetailsPath(s1.id))
+          : AppRoutes.mediaDetailsPath(s1.id),
+    );
+    expect(find.text('Saison 1'), findsOneWidget);
+    expect(find.text('Saison 2'), findsOneWidget);
+    expect(find.textContaining('Kaisen 0'), findsNothing);
     await _close(tester);
   });
 

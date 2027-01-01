@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mirushin/core/content/content_safety_policy.dart';
 import 'package:mirushin/features/addons/domain/legacy_js_models.dart';
-import 'package:mirushin/features/media_details/domain/watch_order.dart';
 import 'package:mirushin/features/source_titles/season_selector.dart';
 import 'package:mirushin/features/source_titles/source_title.dart';
 import 'package:mirushin/features/source_titles/source_title_providers.dart';
@@ -104,33 +103,6 @@ void main() {
   test('source titles choose the source first, then the season', () {
     final item = sourceTitleItem(_result('X'), reading: false, rating: 'teen');
     expect(WatchSession.initial(item).step, WatchStep.pickSource);
-  });
-
-  test('seasons are numbered in order, films have their own page', () {
-    WatchOrderEntry entry(int id, String title, String format, bool main) =>
-        WatchOrderEntry(
-          media: WatchOrderMedia(
-            item: _media('anilist:$id', title),
-            id: id,
-            malId: id,
-            format: format,
-            startDate: const WatchOrderDate(),
-          ),
-          isMainline: main,
-        );
-    final choices = animeSeasons(
-      _media('anilist:3', 'JJK 2'),
-      WatchOrder(
-        entries: [
-          entry(1, 'JJK', 'TV', true),
-          entry(2, 'JJK 0', 'MOVIE', true),
-          entry(3, 'JJK 2', 'TV', true),
-        ],
-      ),
-      'Saison',
-    );
-    expect(choices.map((c) => c.label), ['Saison 1', 'Saison 2']);
-    expect(choices[1].item.id, 'anilist:3');
   });
 
   testWidgets('the title page lists the seasons of the addon', (tester) async {
