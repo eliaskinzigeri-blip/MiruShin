@@ -1,0 +1,16 @@
+name: Essai AVPlayer
+on:
+  push:
+    branches: [claude/elegant-mccarthy-ogy2gy]
+    paths: [essai/**, .github/workflows/essai-avplayer.yml]
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: node essai/liens.mjs && swiftc -O essai/lire.swift -o lire && ./lire
