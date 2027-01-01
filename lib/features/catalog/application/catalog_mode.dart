@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/perso_build.dart';
+
 final catalogModeProvider =
     NotifierProvider<CatalogModeController, CatalogMode>(
       CatalogModeController.new,
@@ -29,6 +31,7 @@ class CatalogModeController extends Notifier<CatalogMode> {
 
   @override
   CatalogMode build() {
+    if (PersoBuild.singleCatalog) return CatalogMode.anilist;
     if (!_loading) {
       _loading = true;
       unawaited(_load());
@@ -37,6 +40,7 @@ class CatalogModeController extends Notifier<CatalogMode> {
   }
 
   Future<void> setMode(CatalogMode mode) async {
+    if (PersoBuild.singleCatalog) return;
     _selectionRevision++;
     if (state != mode) {
       state = mode;

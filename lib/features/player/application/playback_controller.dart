@@ -327,6 +327,9 @@ class PlaybackController extends Notifier<PlaybackState> {
   bool _automaticStreamRefreshUsed = false;
   Duration _retryPosition = Duration.zero;
   final _failedTransportRoutes = <PlaybackRoute>{};
+
+  /// Servers of the current episode that already failed on their own.
+  final _failedServers = <String>{};
   int? _manualSeekSettledAfterEngineEvent;
   DateTime? _manualSeekEofQuarantineUntil;
   int? _manualSeekRejectedBackendEofEpoch;
@@ -770,6 +773,7 @@ class PlaybackController extends Notifier<PlaybackState> {
     }
     final loadEpoch = ++_streamRecoveryEpoch;
     _streamRecovery = null;
+    _failedServers.clear();
     _automaticStreamRefreshUsed = false;
     _offlineKickUsed = false;
     _offlineReopenUsed = false;
@@ -1596,6 +1600,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     final MediaPlaybackItem? item = state.item;
     final PlayerEngine? current = state.engine;
     if (item == null) return;
+    // A choice made by hand gets a full new round of attempts.
+    _failedServers.clear();
     _automaticStreamRefreshUsed = false;
     await _open(
       item: item,

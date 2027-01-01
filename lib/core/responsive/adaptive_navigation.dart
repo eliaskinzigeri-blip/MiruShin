@@ -7,6 +7,7 @@ import '../../app/theme/app_radius.dart';
 import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_theme_extension.dart';
 import '../../features/catalog/application/catalog_mode.dart';
+import '../perso_build.dart';
 import '../widgets/app_logo.dart';
 import 'app_breakpoints.dart';
 import 'app_navigation_item.dart';
@@ -270,18 +271,19 @@ class _MoreDestinationsSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-              child: _CatalogModeSwitchTile(
-                catalogMode: catalogMode,
-                accent: accent,
-                showActionLabel: true,
-                onTap: () {
-                  Navigator.of(context).pop();
-                  onSwitchCatalogMode();
-                },
+            if (!PersoBuild.singleCatalog)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                child: _CatalogModeSwitchTile(
+                  catalogMode: catalogMode,
+                  accent: accent,
+                  showActionLabel: true,
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    onSwitchCatalogMode();
+                  },
+                ),
               ),
-            ),
             for (final AppNavigationItem item in items)
               _MoreDestinationTile(
                 item: item,
@@ -578,7 +580,9 @@ class _SidebarNavigation extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsetsDirectional.fromSTEB(6, 0, 0, 28),
                   child: AppLogo(
-                    taglineOverride: catalogMode.label,
+                    taglineOverride: PersoBuild.singleCatalog
+                        ? null
+                        : catalogMode.label,
                     onPressed: onLogoPressed,
                   ),
                 ),

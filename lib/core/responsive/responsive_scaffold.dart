@@ -13,6 +13,7 @@ import '../../app/theme/app_animations.dart';
 import '../../app/theme/app_spacing.dart';
 import '../../features/catalog/application/catalog_mode.dart';
 import '../navigation/edge_swipe_back.dart';
+import '../perso_build.dart';
 import '../platform/tv_platform.dart';
 import 'adaptive_navigation.dart';
 import 'app_breakpoints.dart';
@@ -103,6 +104,7 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
       catalogMode,
     );
     void switchCatalogMode() {
+      if (PersoBuild.singleCatalog) return;
       final CatalogMode next = ref.read(catalogModeProvider).toggled;
       unawaited(ref.read(catalogModeProvider.notifier).setMode(next));
       _showCatalogSwitchBanner(context, next);

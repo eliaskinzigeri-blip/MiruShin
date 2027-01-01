@@ -12,10 +12,12 @@ import 'package:go_router/go_router.dart';
 
 import '../core/cache/artwork_cache_manager.dart';
 import '../core/constants/app_constants.dart';
+import '../core/perso_build.dart';
 import '../core/platform/native_exit_handshake.dart';
 import '../core/platform/tv_platform.dart';
 import '../core/responsive/app_viewport.dart';
 import '../core/security/app_secure_storage.dart';
+import '../core/utils/app_wakelock.dart';
 import '../features/addons/application/cloudflare_challenge_service.dart';
 import '../features/addons/application/legacy_js_addons_provider.dart';
 import '../features/addons/application/universal_addons.dart';
@@ -124,7 +126,12 @@ class _MiruShinAppState extends ConsumerState<MiruShinApp>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       MiruShinDeepLinkService.instance.markNavigationReady(_router);
     });
+    if (PersoBuild.keepAwake) unawaited(AppWakelock.acquire(this));
     _lifecycleListener = AppLifecycleListener(
+      // iOS may reset the idle timer while the app is in the background.
+      onResume: PersoBuild.keepAwake
+          ? () => unawaited(AppWakelock.reassert())
+          : null,
       onDetach: () => unawaited(_cleanupForExit()),
       onExitRequested: () async {
         await _cleanupForExit();

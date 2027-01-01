@@ -1,6 +1,7 @@
 # IPA du fork : compilée à chaque changement de version sur main, puis publiée
 # dans les Releases, où l'application cherche ses mises à jour.
-# Version : 3.3.44+25301 = MiruShin 3.3.44+253, notre révision 01.
+# Version : 3.3.4402+25302 = MiruShin 3.3.44+253, notre révision 02. Les deux
+# nombres augmentent : SideStore ne compare que le premier.
 name: IPA perso
 
 on:
@@ -64,7 +65,7 @@ jobs:
           if [[ "$(xcodebuild -version | awk '/^Xcode / {print int($2)}')" -ge 27 ]]; then
             export FLUTTER_XCODE_IPHONEOS_DEPLOYMENT_TARGET=15.1
           fi
-          flutter build ios --release --dart-define-from-file=.dart_tool/mirushin-id-defines.json --dart-define=MIRUSHIN_DISTRIBUTION=ios-independent --no-codesign
+          flutter build ios --release --dart-define-from-file=.dart_tool/mirushin-id-defines.json --dart-define=MIRUSHIN_DISTRIBUTION=ios-independent --dart-define=MIRUSHIN_PERSO=true --no-codesign
       - run: python3 tool/security/check_apple_preview_symbols.py build/ios/iphoneos/Runner.app/Runner
 
       - name: Create IPA
@@ -101,16 +102,30 @@ jobs:
           url = f"https://github.com/{e['GITHUB_REPOSITORY']}/releases/download/v{e['FULL'].replace('+', '%2B')}/{e['IPA']}"
           json.dump({
               'name': 'MiruShin perso',
+              'subtitle': 'Animes et scans en VF',
+              'website': f"https://github.com/{e['GITHUB_REPOSITORY']}",
+              'iconURL': 'https://raw.githubusercontent.com/emp0ry/MiruShin/main/assets/icons/logo.png',
+              'tintColor': '#66D9FF',
               'identifier': 'com.eliaskinzigeri-blip.mirushin.source',
               'apps': [{
                   'name': 'MiruShin',
                   'bundleIdentifier': 'com.emp0ry.mirushin',
                   'developerName': 'emp0ry, version modifiée',
-                  'localizedDescription': 'Version personnelle de MiruShin (GPLv3).',
+                  'subtitle': 'Animes et scans en VF',
+                  'localizedDescription': open('PERSO.md').read(),
+                  'tintColor': '#66D9FF',
+                  'category': 'entertainment',
+                  # Champs lus par les anciennes versions de SideStore.
+                  'version': e['VERSION'],
+                  'versionDate': datetime.date.today().isoformat(),
+                  'versionDescription': open('PERSO.md').read(),
+                  'downloadURL': url,
+                  'size': len(data),
                   'iconURL': 'https://raw.githubusercontent.com/emp0ry/MiruShin/main/assets/icons/logo.png',
                   'versions': [{
                       'version': e['VERSION'], 'buildVersion': e['BUILD'],
                       'date': datetime.date.today().isoformat(),
+                      'localizedDescription': open('PERSO.md').read(),
                       'downloadURL': url, 'size': len(data),
                       'sha256': hashlib.sha256(data).hexdigest(),
                       'minOSVersion': e['MIN'],

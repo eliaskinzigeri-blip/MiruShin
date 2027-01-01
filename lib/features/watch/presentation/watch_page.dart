@@ -18,6 +18,7 @@ import '../../../app/navigation_helpers.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_radius.dart';
 import '../../../app/theme/app_spacing.dart';
+import '../../../core/perso_build.dart';
 import '../../../core/platform/legacy_js_names.dart';
 import '../../../core/widgets/adaptive_page.dart';
 import '../../../core/widgets/app_text.dart';
@@ -676,6 +677,31 @@ class _WatchPageState extends ConsumerState<WatchPage> {
       _continueEpisodeMeta = meta;
       _continueTmdbEpisodeMeta = tmdbMeta;
       _continueDisplayNum = displayNum;
+    });
+    _prepareContinueEpisode(ep);
+  }
+
+  /// Finds the streams of the episode to continue while the list is read, so
+  /// that the tap starts it at once. One episode only: addon calls are queued.
+  void _prepareContinueEpisode(LegacyJsEpisode? episode) {
+    final LegacyJsSearchResult? source = _session?.source;
+    if (!PersoBuild.prepareNextEpisode || episode == null || source == null) {
+      return;
+    }
+    Timer(const Duration(milliseconds: 800), () {
+      if (!mounted ||
+          _session?.step != WatchStep.pickEpisode ||
+          !identical(_session?.source, source) ||
+          _continueEpisode?.href != episode.href) {
+        return;
+      }
+      ref
+          .read(
+            legacyJsStreamBundleProvider(
+              LegacyJsStreamRequest(addonId: source.addonId, episode: episode),
+            ).future,
+          )
+          .ignore();
     });
   }
 

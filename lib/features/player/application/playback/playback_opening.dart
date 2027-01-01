@@ -4,6 +4,35 @@ const Duration _engineOpenTimeout = Duration(seconds: 20);
 const Duration _tvOpenTimeout = Duration(seconds: 100);
 const Duration _playbackStartupBudget = Duration(seconds: 45);
 
+/// With another server ready, a silent one does not deserve 45 seconds.
+const Duration _spareServerStartupBudget = Duration(seconds: 15);
+
+/// The next server to try by itself: same dub, in the order of the addon,
+/// which lists the most reliable ones first. Never switches VF to VOSTFR.
+@visibleForTesting
+MediaServer? nextSpareServer(
+  List<MediaServer> servers,
+  MediaServer current,
+  Set<String> failed,
+) {
+  String dub(MediaServer server) =>
+      RegExp(
+        r'^\[\s*(\p{L}+)',
+        unicode: true,
+      ).firstMatch(server.name.trim())?.group(1)?.toUpperCase() ??
+      '';
+  for (final MediaServer server in servers) {
+    if (server.id != current.id &&
+        !failed.contains(server.id) &&
+        server.addonMedia == null &&
+        server.voiceoverId == current.voiceoverId &&
+        dub(server) == dub(current)) {
+      return server;
+    }
+  }
+  return null;
+}
+
 /// Opens a source and moves on to the next engine or route when one fails.
 extension _PlaybackOpening on PlaybackController {
   Future<void> _open({
@@ -26,7 +55,11 @@ extension _PlaybackOpening on PlaybackController {
   }) async {
     if (attemptIndex == 0) _failedTransportRoutes.clear();
     if (attemptIndex == 0 && !continueStartupBudget) {
-      _startupDeadline = DateTime.now().add(_playbackStartupBudget);
+      _startupDeadline = DateTime.now().add(
+        _spareServerFor(item, server) == null
+            ? _playbackStartupBudget
+            : _spareServerStartupBudget,
+      );
     }
     _startupFrameTimer?.cancel();
     _streamRecoveryEpoch++;
@@ -688,7 +721,67 @@ extension _PlaybackOpening on PlaybackController {
     return remaining < maximum ? remaining : maximum;
   }
 
+  MediaServer? _spareServerFor(MediaPlaybackItem item, MediaServer server) =>
+      // A room, a TV and a download each follow their own source.
+      _syncSink != null ||
+          _tv != null ||
+          server.addonMedia != null ||
+          _isOfflineLocalServer(server) ||
+          _isYoutubeTrailerServer(server)
+      ? null
+      : nextSpareServer(item.servers, server, _failedServers);
+
   bool _recoverFailedAttempt({
+    required Object error,
+    required List<PlaybackAttempt> attempts,
+    required int failedAttemptIndex,
+    required List<String> failures,
+    required Duration position,
+    required bool autoplay,
+    double? preserveAspectRatio,
+  }) {
+    final MediaPlaybackItem? item = _state.item;
+    final MediaServer? server = _state.server;
+    final MediaServer? spare =
+        item == null ||
+            server == null ||
+            PlaybackFailure.classify(error) == PlaybackFailure.cancelled
+        ? null
+        : _spareServerFor(item, server);
+    // A refused or dead link fails the same way with every engine: move on.
+    final bool dead =
+        spare != null && PlaybackFailure.classify(error).transport;
+    if (!dead &&
+        _recoverOnSameServer(
+          error: error,
+          attempts: attempts,
+          failedAttemptIndex: failedAttemptIndex,
+          failures: failures,
+          position: position,
+          autoplay: autoplay,
+          preserveAspectRatio: preserveAspectRatio,
+        )) {
+      return true;
+    }
+    if (spare == null) return false;
+    _failedServers.add(server!.id);
+    debugPrint('Playback fallback: ${server.name} failed; ${spare.name} next.');
+    unawaited(
+      _open(
+        item: item!,
+        server: spare,
+        quality: _initialQuality(spare),
+        position: position,
+        autoplay: autoplay,
+        voiceover: _voiceoverById(spare.voiceovers, spare.voiceoverId),
+        clearVoiceover: spare.voiceoverId == null,
+        attemptFailures: failures,
+      ),
+    );
+    return true;
+  }
+
+  bool _recoverOnSameServer({
     required Object error,
     required List<PlaybackAttempt> attempts,
     required int failedAttemptIndex,

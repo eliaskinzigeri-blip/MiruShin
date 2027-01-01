@@ -46,6 +46,7 @@ import '../../metadata/application/metadata_providers.dart'
 import '../../profile/application/anilist_user_settings_provider.dart';
 import '../../settings/application/settings_state.dart';
 import '../../settings/data/workspace_preferences_store.dart';
+import '../../source_titles/source_title.dart';
 import '../../tracking/application/anilist_favorite_provider.dart';
 import '../../tracking/application/anilist_library_provider.dart';
 import '../../tracking/application/tracker_library_provider.dart';
@@ -244,6 +245,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
   final _manualRefreshes = <String, LibraryRefreshRequest>{};
   LibraryRefreshController? _openedWorkspace;
   bool _firstRefreshPending = false;
+  bool _showOthers = false;
 
   // A restored browser session can finish signing in after the initial
   // reconciliation ran. Join any running refresh and re-read each tab as
@@ -402,8 +404,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
           .watch(localLibraryProvider)
           .where(
             (LibraryItem item) =>
-                item.mediaItem.id.startsWith('tmdb:') &&
-                policy.allowsMedia(item.mediaItem),
+                _isLocalTitle(item) && policy.allowsMedia(item.mediaItem),
           )
           .toList(growable: false);
       return Column(
@@ -414,6 +415,34 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
             child: _LocalLibraryView(
               key: ValueKey<String>('local-library:$workspaceId'),
               items: localLibrary,
+            ),
+          ),
+        ],
+      );
+    }
+
+    // Titles that AniList does not know stay within reach of its library.
+    final List<LibraryItem> others = ref
+        .watch(localLibraryProvider)
+        .where(
+          (LibraryItem item) =>
+              _isLocalTitle(item) && policy.allowsMedia(item.mediaItem),
+        )
+        .toList(growable: false);
+    if (_showOthers && others.isNotEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const _LibraryHeading(),
+          _OtherTitlesTile(
+            count: others.length,
+            opened: true,
+            onTap: () => setState(() => _showOthers = false),
+          ),
+          Expanded(
+            child: _LocalLibraryView(
+              key: ValueKey<String>('local-library:$workspaceId'),
+              items: others,
             ),
           ),
         ],
@@ -489,6 +518,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
           noticeProvider: libraryOfflineNoticeProvider,
         ),
         if (!waitingForList) const _LibraryAccountReviewBanner(),
+        if (others.isNotEmpty)
+          _OtherTitlesTile(
+            count: others.length,
+            opened: false,
+            onTap: () => setState(() => _showOthers = true),
+          ),
         if (showTabs)
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -559,6 +594,33 @@ class _LibraryAccountReviewBanner extends ConsumerWidget {
       ],
     );
   }
+}
+
+bool _isLocalTitle(LibraryItem item) =>
+    item.mediaItem.id.startsWith('tmdb:') || isSourceTitleId(item.mediaItem.id);
+
+class _OtherTitlesTile extends StatelessWidget {
+  const _OtherTitlesTile({
+    required this.count,
+    required this.opened,
+    required this.onTap,
+  });
+
+  final int count;
+  final bool opened;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    key: const ValueKey<String>('library-other-titles'),
+    leading: Icon(
+      opened ? Icons.arrow_back_rounded : Icons.extension_rounded,
+      color: Theme.of(context).colorScheme.primary,
+    ),
+    title: Text(opened ? 'AniList' : '${context.t('Addons')} · $count'),
+    trailing: opened ? null : const Icon(Icons.chevron_right_rounded),
+    onTap: onTap,
+  );
 }
 
 class _LibraryHeading extends StatelessWidget {

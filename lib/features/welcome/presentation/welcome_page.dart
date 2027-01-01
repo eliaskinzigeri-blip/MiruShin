@@ -6,6 +6,7 @@ import '../../../app/app_routes.dart';
 import '../../../app/localization/app_localizations.dart';
 import '../../../app/theme/app_radius.dart';
 import '../../../app/theme/app_spacing.dart';
+import '../../../core/perso_build.dart';
 import '../../../core/widgets/app_logo.dart';
 import '../../catalog/application/catalog_mode.dart';
 import '../../profile/application/anilist_user_settings_provider.dart';
@@ -155,41 +156,43 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                       ],
                     ),
                     const SizedBox(height: AppSpacing.xl),
-                    _Label(context.t('What do you watch?')),
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final (mode, label, icon) in const [
-                            (
-                              CatalogMode.anilist,
-                              'Anime and manga',
-                              Icons.auto_awesome_rounded,
-                            ),
-                            (
-                              CatalogMode.tmdb,
-                              'Movies and TV shows',
-                              Icons.movie_outlined,
-                            ),
-                          ]) ...[
-                            if (mode == CatalogMode.tmdb)
-                              const SizedBox(width: AppSpacing.sm),
-                            Expanded(
-                              child: _Choice(
-                                key: ValueKey('welcome-mode-${mode.name}'),
-                                label: context.t(label),
-                                icon: icon,
-                                selected:
-                                    anime == (mode == CatalogMode.anilist),
-                                onTap: () => ref
-                                    .read(catalogModeProvider.notifier)
-                                    .setMode(mode),
+                    if (!PersoBuild.singleCatalog) ...[
+                      _Label(context.t('What do you watch?')),
+                      IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (mode, label, icon) in const [
+                              (
+                                CatalogMode.anilist,
+                                'Anime and manga',
+                                Icons.auto_awesome_rounded,
                               ),
-                            ),
+                              (
+                                CatalogMode.tmdb,
+                                'Movies and TV shows',
+                                Icons.movie_outlined,
+                              ),
+                            ]) ...[
+                              if (mode == CatalogMode.tmdb)
+                                const SizedBox(width: AppSpacing.sm),
+                              Expanded(
+                                child: _Choice(
+                                  key: ValueKey('welcome-mode-${mode.name}'),
+                                  label: context.t(label),
+                                  icon: icon,
+                                  selected:
+                                      anime == (mode == CatalogMode.anilist),
+                                  onTap: () => ref
+                                      .read(catalogModeProvider.notifier)
+                                      .setMode(mode),
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                     if (anime) ...[
                       const SizedBox(height: AppSpacing.xl),
                       _Label(context.t('Title language')),

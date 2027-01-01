@@ -1,5 +1,10 @@
 Version personnelle de [MiruShin](https://github.com/emp0ry/MiruShin) (GPLv3), non officielle.
 
-- Titres absents d'AniList : ils apparaissent après les résultats de recherche, avec affiche, synopsis et saisons fournis par les modules.
-- Saisons : sélecteur directement sur la fiche, y compris pour AniList.
-- Mises à jour : l'application les cherche dans ce dépôt.
+- Un seul catalogue, AniList : plus rien à choisir.
+- Si un lecteur vidéo échoue, le suivant démarre tout seul, dans la même langue et au même endroit.
+- L'épisode à reprendre est préparé à l'avance.
+- L'écran ne se verrouille plus tant que l'app est ouverte.
+- Titres absents d'AniList : affiche, synopsis et saisons viennent des modules ; les titres enregistrés sont dans Bibliothèque > Addons.
+- Sélecteur de saisons directement sur la fiche.
+
+Source SideStore : https://github.com/eliaskinzigeri-blip/MiruShin/releases/latest/download/source.json
