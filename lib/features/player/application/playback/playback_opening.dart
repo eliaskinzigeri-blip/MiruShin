@@ -213,7 +213,10 @@ extension _PlaybackOpening on PlaybackController {
     final PlayerBackend engineBackend = resolvePlayerEngineBackend(backend);
     final bool disableProxy =
         addonMedia != null || (attempt?.disableProxy ?? false);
-    SeekThumbnailPlan? thumbnailPlan = addonMedia == null && !youtubeEmbed
+    // Previews need a second connection. Many IPTV subscriptions allow one,
+    // and would cut the video itself.
+    SeekThumbnailPlan? thumbnailPlan =
+        addonMedia == null && !youtubeEmbed && !item.id.startsWith('iptv:')
         ? buildSeekThumbnailPlan(
             item: item,
             server: server,

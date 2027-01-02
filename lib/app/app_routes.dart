@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/perso_build.dart';
 import '../core/responsive/app_navigation_item.dart';
 import '../features/catalog/application/catalog_mode.dart';
 import '../features/tracking/domain/anilist_connections.dart';
@@ -15,6 +16,7 @@ abstract final class AppRoutes {
   static const String discoverySearch = '/discovery?focus=search';
   static const String library = '/library';
   static const String calendar = '/calendar';
+  static const String iptv = '/iptv';
   static const String addons = '/addons';
   static const String addonCatalog = '/addons/catalog/:key';
   static const String addonsSources = '/addons/sources';
@@ -168,6 +170,13 @@ List<AppNavigationItem> appNavigationItemsForMode(CatalogMode mode) {
       icon: Icons.video_library_outlined,
       selectedIcon: Icons.video_library_rounded,
     ),
+    if (PersoBuild.iptv)
+      const AppNavigationItem(
+        path: AppRoutes.iptv,
+        labelKey: 'Films & TV',
+        icon: Icons.movie_outlined,
+        selectedIcon: Icons.movie_rounded,
+      ),
     const AppNavigationItem(
       path: AppRoutes.calendar,
       labelKey: 'Calendar',

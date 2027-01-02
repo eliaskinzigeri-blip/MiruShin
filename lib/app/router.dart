@@ -12,6 +12,7 @@ import '../features/downloads/application/downloads_provider.dart';
 import '../features/downloads/presentation/offline_title_page.dart';
 import '../features/home_widgets/widget_kind.dart';
 import '../features/home_widgets/widget_settings.dart';
+import '../features/iptv/iptv_page.dart';
 import '../features/library/presentation/library_page.dart';
 import '../features/library/presentation/library_sync_page.dart';
 import '../features/media_details/presentation/anilist_connections.dart';
@@ -183,6 +184,14 @@ GoRouter _createRouter(String initialLocation) => GoRouter(
               initialView: state.uri.queryParameters['view'],
               initialDate: state.uri.queryParameters['date'],
             ),
+            motion: AppPageMotion.destination,
+          ),
+        ),
+        GoRoute(
+          path: AppRoutes.iptv,
+          pageBuilder: (BuildContext context, GoRouterState state) => _appPage(
+            state,
+            const IptvPage(),
             motion: AppPageMotion.destination,
           ),
         ),

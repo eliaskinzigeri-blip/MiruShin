@@ -24,6 +24,9 @@ abstract final class PersoBuild {
   /// AVPlayer first on iOS, mpv as a spare.
   static bool get nativePlayer => enabled;
 
+  /// Films, series and channels of the user's own IPTV subscription.
+  static bool get iptv => enabled;
+
   /// Get the streams of the episode to continue before the tap.
   static bool get prepareNextEpisode => enabled;
 }

@@ -205,6 +205,15 @@ class AppSecureStorage {
     return _writeOrDelete(tmdbReadAccessTokenKey, token);
   }
 
+  // Not one of [backupKeys]: these codes never enter a backup file.
+  static const String _iptvAccountKey = 'perso.iptv.account';
+
+  Future<String?> readIptvAccount() => _read(_iptvAccountKey);
+
+  Future<void> writeIptvAccount(String? account) => account == null
+      ? _delete(_iptvAccountKey)
+      : _write(_iptvAccountKey, account);
+
   Future<String?> readFanartTvApiKey() => _read(fanartTvApiKeyKey);
 
   Future<void> writeFanartTvApiKey(String key) =>

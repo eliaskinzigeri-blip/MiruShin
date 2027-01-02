@@ -508,6 +508,7 @@ extension _PlaybackProgress on PlaybackController {
     // coordinator. Auto Progress off must bypass the mutation itself.
     if (!_ref.mounted ||
         !syncToProviders ||
+        item.id.startsWith('iptv:') ||
         !(_ref.read(playerSettingsProvider).value ?? const PlayerSettings())
             .autoAnilistSync) {
       return false;

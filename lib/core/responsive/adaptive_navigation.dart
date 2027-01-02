@@ -12,7 +12,7 @@ import '../widgets/app_logo.dart';
 import 'app_breakpoints.dart';
 import 'app_navigation_item.dart';
 
-const int _visibleDestinationCount = 3;
+int get _visibleDestinationCount => PersoBuild.iptv ? 4 : 3;
 const double _railMoreHeightBreakpoint = 550;
 const double _sidebarMoreHeightBreakpoint = 490;
 
